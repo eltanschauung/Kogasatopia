@@ -2,7 +2,7 @@
 // Sorted from most to least popular. One playable map per line.
 // Included 394 maps; skipped 103 mapsdb rows without an installed .bsp or known workshop mapcycle entry.
 
-plr_alberta_b2
+workshop/plr_alberta_b2.ugc3830221012
 cp_cunny_a2
 koth_mayohiga
 pl_brainblast_b3b
@@ -26,7 +26,7 @@ workshop/ctf_mandrillmaze_b2.ugc2908762556
 workshop/koth_spillway_rc3a.ugc1962574007
 workshop/pl_harpyhills_b8.ugc3758709084
 workshop/koth_spire_b1.ugc454131066
-plr_timebomb_a2
+plr_timebomb_a3
 koth_tiftidlava3_a1a
 balloon_race_v2b_fix
 cp_mojave
