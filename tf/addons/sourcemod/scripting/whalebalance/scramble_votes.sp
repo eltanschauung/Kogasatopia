@@ -270,9 +270,35 @@ static bool HasPlayerRequestedVote(int client, WhaleVoteKind kind)
     return g_bPlayerRequestedScramble[client];
 }
 
-static void IncrementScrambleVoteRequestCount()
+#define WHALE_VOTE_REQUEST_THRESHOLD 4
+
+public Action Timer_RetryScrambleVote(Handle timer)
 {
-    g_iScrambleVoteRequests++;
+    if (g_iScrambleVoteRequests < WHALE_VOTE_REQUEST_THRESHOLD || !g_bNativeVotes)
+    {
+        g_hScrambleVoteRetry = null;
+        return Plugin_Stop;
+    }
+
+    // Keep all four requests while a balance operation, admission or an
+    // engine vote prevents us from opening the ballot.
+    TeamBalance_RefreshState();
+    if (g_bVoteRunning || NativeVotes_IsVoteInProgress() || IsVoteInProgress()
+        || NativeVotes_CheckVoteDelay() > 0 || !NativeVotes_IsNewVoteAllowed()
+        || TeamBalance_IsScrambleCooldownActive() || TeamBalance_IsRoundEndingSoon()
+        || g_eTeamBalanceState != TeamBalance_Idle
+        || (SpecQueue_IsPluginOperational() && SpecQueue_GetPendingJoinCount() > 0))
+    {
+        return Plugin_Continue;
+    }
+
+    if (!StartVote(0, true, false, WhaleVote_Scramble))
+    {
+        return Plugin_Continue;
+    }
+
+    g_hScrambleVoteRetry = null;
+    return Plugin_Stop;
 }
 
 void HandleVoteRequest(int client, WhaleVoteKind kind)
@@ -299,11 +325,27 @@ void HandleVoteRequest(int client, WhaleVoteKind kind)
         return;
     }
 
+    if (!g_bNativeVotes)
+    {
+        CPrintToChat(client, "{blue}[WhaleScramble]{default} NativeVotes is unavailable.");
+        return;
+    }
+
     if (g_bVoteRunning || NativeVotes_IsVoteInProgress() || IsVoteInProgress())
     {
         CPrintToChat(client, "{blue}[WhaleScramble]{default} A vote is already running.");
         LogWhale("Vote request rejected: vote already running (client %N kind=%s).", client, actionName);
         LogWhaleStat("vote_request", "kind=%s|result=rejected|reason=vote_running", actionName);
+        return;
+    }
+
+    if (kind == WhaleVote_Scramble && GetScrambleVoteRequestCount() >= WHALE_VOTE_REQUEST_THRESHOLD)
+    {
+        if (g_hScrambleVoteRetry == null)
+        {
+            g_hScrambleVoteRetry = CreateTimer(2.0, Timer_RetryScrambleVote, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
+        }
+        CPrintToChat(client, "{blue}[WhaleScramble]{default} The scramble vote is queued.");
         return;
     }
 
@@ -322,7 +364,7 @@ void HandleVoteRequest(int client, WhaleVoteKind kind)
     }
     else
     {
-        IncrementScrambleVoteRequestCount();
+        g_iScrambleVoteRequests++;
     }
 
     int requestCount = GetScrambleVoteRequestCount();
@@ -337,17 +379,25 @@ void HandleVoteRequest(int client, WhaleVoteKind kind)
             GetSurrenderVoteCountForTeam(TEAM_BLU));
         LogSurrenderState("request_counted");
     }
-    CPrintToChatAll("{blue}[WhaleScramble]{default} %N requested a %s vote (%d/4).", client, actionName, requestCount);
-    LogWhale("Vote request counted: %N kind=%s (%d/%d).", client, actionName, requestCount, 4);
-    LogWhaleStat("vote_request", "kind=%s|result=counted|count=%d|threshold=4|team=%d", actionName, requestCount, GetClientTeam(client));
+    CPrintToChatAll("{blue}[WhaleScramble]{default} %N requested a %s vote (%d/%d).", client, actionName, requestCount, WHALE_VOTE_REQUEST_THRESHOLD);
+    LogWhale("Vote request counted: %N kind=%s (%d/%d).", client, actionName, requestCount, WHALE_VOTE_REQUEST_THRESHOLD);
+    LogWhaleStat("vote_request", "kind=%s|result=counted|count=%d|threshold=%d|team=%d", actionName, requestCount, WHALE_VOTE_REQUEST_THRESHOLD, GetClientTeam(client));
 
-    if (requestCount >= 4)
+    if (requestCount >= WHALE_VOTE_REQUEST_THRESHOLD)
     {
         if (kind == WhaleVote_Surrender)
         {
             LogWhale("Surrender threshold reached: team=%d trigger=%N.", g_iPlayerSurrenderVoteTeam[client], client);
         }
-        StartVote(client, false, false, kind);
+        bool isScramble = kind == WhaleVote_Scramble;
+        if (!StartVote(client, isScramble, false, kind) && isScramble)
+        {
+            if (g_hScrambleVoteRetry == null)
+            {
+                g_hScrambleVoteRetry = CreateTimer(2.0, Timer_RetryScrambleVote, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
+            }
+            CPrintToChatAll("{blue}[WhaleScramble]{default} The scramble vote will start when voting is available.");
+        }
     }
 }
 
@@ -733,6 +783,7 @@ public int ScrambleVoteHandler(NativeVote vote, MenuAction action, int param1, i
 
 static void ResetScrambleVotes()
 {
+    delete g_hScrambleVoteRetry;
     g_iScrambleVoteRequests = 0;
     for (int i = 1; i <= MaxClients; i++)
     {
