@@ -12,6 +12,7 @@
 Database testDb;
 int checks, failures, testCase, reloads, refundEvents, refunded, retryRequests;
 int g_CurrentLotteryId = 17, testRequiredValue = 100;
+int g_CurrentLotteryMaxTicketValue;
 bool g_CurrentLotteryEqual = true, g_LotteryEqualRefundInProgress, g_IsMySql;
 bool g_ClientBonusPointsLoaded[MAXPLAYERS + 1];
 bool g_ClientLotteryTicketLoaded[MAXPLAYERS + 1];
@@ -159,6 +160,7 @@ void StartCase()
         DataPack stale = new DataPack();
         stale.WriteCell(17);
         stale.WriteCell(testRequiredValue);
+        stale.WriteCell(1);
         int before = reloads;
         g_LotteryEqualRefundInProgress = true;
         SQL_OnEqualLotteryInvalidTicketsLoaded(g_Database, null, "", stale);
@@ -180,6 +182,7 @@ void StartCase()
     DataPack pack = new DataPack();
     pack.WriteCell(17);
     pack.WriteCell(testRequiredValue);
+    pack.WriteCell(1);
     SQL_OnEqualLotteryInvalidTicketsLoaded(g_Database, rows, "", pack);
     delete rows;
     Check(g_LotteryEqualRefundInProgress, "normalization remains guarded until SQL commits");

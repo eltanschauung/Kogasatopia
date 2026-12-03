@@ -67,8 +67,11 @@ void ShowLotteryMenu(int client)
     char currencyLong[BP_CURRENCY_LONG_MAX];
     GetCurrencyLongLabel(currencyLong, sizeof(currencyLong));
 
-    char title[BP_CURRENCY_LONG_MAX + 16];
-    Format(title, sizeof(title), "%s Lottery", currencyLong);
+    char title[BP_CURRENCY_LONG_MAX + 40];
+    if (g_CurrentLotteryMaxTicketValue > 0)
+        Format(title, sizeof(title), "Max Value Lotto (cap %d %s)", g_CurrentLotteryMaxTicketValue, currencyLong);
+    else
+        Format(title, sizeof(title), "%s Lottery", currencyLong);
     menu.SetTitle(title);
 
     char display[128];

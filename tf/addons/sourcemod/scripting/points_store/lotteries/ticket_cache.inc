@@ -181,7 +181,7 @@ bool IsLotteryReadyForClient(int client, bool needTicketLoaded = true)
     }
 
     if (!g_LotteryDrawInProgress && g_LotteryCallTimer == null
-        && (g_CurrentLotteryEqual || g_CurrentLotterySuper)
+        && IsSpecialLotteryCall()
         && g_LotteryCallDeadline < GetTime())
     {
         ResetLotteryCallState();
@@ -189,7 +189,7 @@ bool IsLotteryReadyForClient(int client, bool needTicketLoaded = true)
 
     if (g_LotteryEqualRefundInProgress)
     {
-        CPrintToChat(client, "%s[Lotto]{default} Equal Lottery tickets are being updated. Try again in a moment.", colorTag);
+        CPrintToChat(client, "%s[Lotto]{default} Lottery tickets are being updated. Try again in a moment.", colorTag);
         return false;
     }
 

@@ -96,6 +96,7 @@ void Lotteries_OnDatabaseDisconnected()
     g_CurrentLotterySuper = false;
     g_CurrentLotteryEqual = false;
     g_CurrentLotteryEqualTicketValue = 0;
+    g_CurrentLotteryMaxTicketValue = 0;
     g_LotteryCallDeadline = 0;
     g_LotteryEqualRefundInProgress = false;
     CancelPendingLotteryCall();
@@ -251,6 +252,21 @@ public void SQL_OnLotteryDeadlineColumnReady(Database db, DBResultSet results, c
         && StrContains(error, "already exists", false) == -1)
     {
         LogError("[points_store] Lottery call_deadline migration failed: %s", error);
+        return;
+    }
+    char query[256];
+    FormatEx(query, sizeof(query),
+        "ALTER TABLE %s ADD COLUMN %smax_ticket_value INTEGER NOT NULL DEFAULT 0",
+        LOTTO_TABLE, g_IsMySql ? "IF NOT EXISTS " : "");
+    g_Database.Query(SQL_OnLotteryMaxValueColumnReady, query);
+}
+
+public void SQL_OnLotteryMaxValueColumnReady(Database db, DBResultSet results, const char[] error, any data)
+{
+    if (error[0] && StrContains(error, "duplicate column", false) == -1
+        && StrContains(error, "already exists", false) == -1)
+    {
+        LogError("[points_store] Lottery max_ticket_value migration failed: %s", error);
         return;
     }
     EnsureLotteryTicketsSchema();
