@@ -1,4 +1,4 @@
-bool StartFavoredWhaleRankPairSwap(int issuer, int favoredTeam)
+bool StartFavoredWhaleRankPairSwap(int issuer, int favoredTeam, bool automatic = false)
 {
     if (GetFeatureStatus(FeatureType_Native, "WhaleTracker_AreStatsLoaded") != FeatureStatus_Available
         || GetFeatureStatus(FeatureType_Native, "WhaleTracker_GetWhalePoints") != FeatureStatus_Available)
@@ -92,6 +92,10 @@ bool StartFavoredWhaleRankPairSwap(int issuer, int favoredTeam)
     }
 
     TeamBalance_FinishScramble(true, false);
+    if (automatic)
+    {
+        TeamBalance_GrantAutoPairScrambleImmunity(highestRankedOpponent);
+    }
     SaySounds_TryPlayCommand(redClient, TEAM_MOVE_SAYSOUND, true);
     SaySounds_TryPlayCommand(bluClient, TEAM_MOVE_SAYSOUND, true);
     if (opposingTeam == TEAM_RED)

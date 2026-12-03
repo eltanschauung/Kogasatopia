@@ -28,6 +28,8 @@ void WhaleBalance_OnPluginStart()
     g_hPersistentImmunity = new StringMap();
     g_hVolunteers = new StringMap();
     g_hScrambleImmunity = new StringMap();
+    g_hAutoPairScrambleImmunity = new StringMap();
+    LoadAutoPairScrambleImmunity();
     TeamBalance_ResetRuntime();
     ClearAllTeamSwapRequests();
 
@@ -115,6 +117,7 @@ void WhaleBalance_OnPluginEnd()
         delete g_hScrambleImmunity;
         g_hScrambleImmunity = null;
     }
+    delete g_hAutoPairScrambleImmunity;
 
 }
 

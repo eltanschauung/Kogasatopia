@@ -4,6 +4,7 @@ Handle g_hBalanceRespawnTimer[MAXPLAYERS + 1];
 int g_iBalanceRespawnGeneration[MAXPLAYERS + 1];
 
 #define TEAM_BALANCE_PROTECTED_KILLSTREAK 10
+#define AUTO_PAIR_SCRAMBLE_IMMUNITY_SECONDS (2 * 60 * 60)
 
 bool TeamBalance_IsScrambleCooldownActive()
 {
@@ -190,6 +191,7 @@ bool TeamBalance_IsScrambleCandidateInternal(int client, int expectedTeam, bool 
     if (team != TEAM_RED && team != TEAM_BLUE) return false;
     if (DuelDetection_IsClientInDuel(client) || TeamBalance_IsRecentlyMoved(client)) return false;
     if (TeamBalance_HasProtectedKillstreak(client)) return false;
+    if (TeamBalance_HasAutoPairScrambleImmunity(client)) return false;
     return ignoreImmunity || !TeamBalance_IsScrambleImmuneInternal(client);
 }
 
@@ -203,6 +205,7 @@ static bool TeamBalance_IsScrambleMedicCandidateInternal(int client, int expecte
     if (team != TEAM_RED && team != TEAM_BLUE) return false;
     if (DuelDetection_IsClientInDuel(client)) return false;
     if (TeamBalance_HasProtectedKillstreak(client)) return false;
+    if (TeamBalance_HasAutoPairScrambleImmunity(client)) return false;
 
     bool movedInThisScramble = g_eTeamBalanceState == TeamBalance_ScrambleMoving
         && g_iBalanceMovedOperationGeneration[client] == g_iBalanceOperationGeneration;
@@ -217,6 +220,31 @@ bool TeamBalance_HasProtectedKillstreak(int client)
         && IsClientInGame(client)
         && HasEntProp(client, Prop_Send, "m_nStreaks")
         && GetEntProp(client, Prop_Send, "m_nStreaks") >= TEAM_BALANCE_PROTECTED_KILLSTREAK;
+}
+
+static bool TeamBalance_HasAutoPairScrambleImmunity(int client)
+{
+    char steamId[32];
+    int expiry;
+    if (!Kogasa_GetClientSteamId64(client, steamId, sizeof(steamId), true)
+        || !g_hAutoPairScrambleImmunity.GetValue(steamId, expiry))
+    {
+        return false;
+    }
+    if (expiry > GetTime()) return true;
+    g_hAutoPairScrambleImmunity.Remove(steamId);
+    return false;
+}
+
+void TeamBalance_GrantAutoPairScrambleImmunity(int client)
+{
+    char steamId[32];
+    if (Kogasa_GetClientSteamId64(client, steamId, sizeof(steamId), true))
+    {
+        g_hAutoPairScrambleImmunity.SetValue(steamId, GetTime() + AUTO_PAIR_SCRAMBLE_IMMUNITY_SECONDS);
+        SaveAutoPairScrambleImmunity();
+        CPrintToChat(client, "{gold}[WhaleScramble]{default} You have scramble immunity for two hours.");
+    }
 }
 
 static bool TeamBalance_IsScrambleImmuneInternal(int client)

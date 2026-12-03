@@ -164,6 +164,7 @@ StringMap g_hMapImmunity = null;
 StringMap g_hPersistentImmunity = null;
 StringMap g_hVolunteers = null;
 StringMap g_hScrambleImmunity = null;
+StringMap g_hAutoPairScrambleImmunity = null;
 Database g_hImmunityDb = null;
 Handle g_hImmunityDbReconnectTimer = null;
 bool g_bImmunityDbReady = false;

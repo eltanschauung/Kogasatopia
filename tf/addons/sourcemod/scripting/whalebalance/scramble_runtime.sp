@@ -379,7 +379,7 @@ void StartStackRedPayloadBalance(int realTeamPlayers, int connectedClients)
         TEAM_RED,
         realTeamPlayers,
         connectedClients);
-    StartFavoredWhaleRankPairSwap(0, TEAM_RED);
+    StartFavoredWhaleRankPairSwap(0, TEAM_RED, true);
 }
 
 public Action Command_ForceScrambleVote(int client, int args)
