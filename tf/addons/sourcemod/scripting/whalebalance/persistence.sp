@@ -722,3 +722,57 @@ public void SQL_OnPersistentImmunityToggled(Database db, DBResultSet results, co
     }
 }
 
+static void GetAutoPairScrambleImmunityPath(char[] path, int length)
+{
+    BuildPath(Path_SM, path, length, "data/whalescramble-auto-pair-%d.txt", GetConVarInt(FindConVar("hostport")));
+}
+
+void LoadAutoPairScrambleImmunity()
+{
+    char path[PLATFORM_MAX_PATH];
+    GetAutoPairScrambleImmunityPath(path, sizeof(path));
+    if (!FileExists(path)) return;
+
+    KeyValues saved = new KeyValues("AutoPairScrambleImmunity");
+    if (saved.ImportFromFile(path) && saved.GotoFirstSubKey(false))
+    {
+        int now = GetTime();
+        char steamId[32];
+        do
+        {
+            saved.GetSectionName(steamId, sizeof(steamId));
+            int expiry = saved.GetNum(NULL_STRING);
+            if (expiry > now) g_hAutoPairScrambleImmunity.SetValue(steamId, expiry);
+        }
+        while (saved.GotoNextKey(false));
+    }
+    delete saved;
+}
+
+void SaveAutoPairScrambleImmunity()
+{
+    char path[PLATFORM_MAX_PATH], temporary[PLATFORM_MAX_PATH], steamId[32];
+    GetAutoPairScrambleImmunityPath(path, sizeof(path));
+    FormatEx(temporary, sizeof(temporary), "%s.tmp", path);
+
+    KeyValues saved = new KeyValues("AutoPairScrambleImmunity");
+    StringMapSnapshot grants = g_hAutoPairScrambleImmunity.Snapshot();
+    int now = GetTime();
+    for (int i = 0; i < grants.Length; i++)
+    {
+        grants.GetKey(i, steamId, sizeof(steamId));
+        int expiry;
+        if (g_hAutoPairScrambleImmunity.GetValue(steamId, expiry) && expiry > now)
+            saved.SetNum(steamId, expiry);
+        else
+            g_hAutoPairScrambleImmunity.Remove(steamId);
+    }
+    delete grants;
+
+    if (!saved.ExportToFile(temporary) || !RenameFile(path, temporary))
+    {
+        LogError("[whalescramble] Failed to save automatic swap immunity");
+        DeleteFile(temporary);
+    }
+    delete saved;
+}
