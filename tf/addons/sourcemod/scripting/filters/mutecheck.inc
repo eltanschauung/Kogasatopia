@@ -3,6 +3,77 @@
 char g_MuteCheckTag[20];
 ConVar g_MuteCheckTagCvar = null;
 
+static bool g_MuteCheckMuted[MAXPLAYERS + 1][MAXPLAYERS + 1];
+static bool g_MuteCheckRefreshPending[MAXPLAYERS + 1];
+static int g_MuteCheckSlotGeneration[MAXPLAYERS + 1];
+static int g_MuteCheckMaskGeneration[MAXPLAYERS + 1];
+static int g_MuteCheckGeneration;
+
+static bool MuteCheck_IsHumanConnected(int client)
+{
+    return client > 0
+        && client <= MaxClients
+        && IsClientConnected(client)
+        && !IsFakeClient(client);
+}
+
+static void MuteCheck_RefreshListener(int listener, int maskGeneration)
+{
+    for (int target = 1; target <= MaxClients; target++)
+    {
+        g_MuteCheckMuted[listener][target] = target != listener
+            && g_MuteCheckSlotGeneration[target] <= maskGeneration
+            && MuteCheck_IsHumanConnected(target)
+            && IsClientMuted(listener, target);
+    }
+}
+
+void MuteCheck_ResetClient(int client)
+{
+    g_MuteCheckRefreshPending[client] = false;
+    g_MuteCheckSlotGeneration[client] = ++g_MuteCheckGeneration;
+    for (int other = 1; other <= MaxClients; other++)
+    {
+        g_MuteCheckMuted[client][other] = false;
+        g_MuteCheckMuted[other][client] = false;
+    }
+}
+
+public void MuteCheck_RefreshAfterMask(int serial)
+{
+    int listener = GetClientFromSerial(serial);
+    if (!MuteCheck_IsHumanConnected(listener))
+    {
+        return;
+    }
+
+    g_MuteCheckRefreshPending[listener] = false;
+    MuteCheck_RefreshListener(listener, g_MuteCheckMaskGeneration[listener]);
+}
+
+public Action MuteCheck_OnVoiceMask(int listener, const char[] command, int args)
+{
+    // TF2 sends vban for both mute and unmute. SDKTools reads the mask in its
+    // ClientCommand post hook, so read the resulting state on the next frame.
+    if (args > 0 && MuteCheck_IsHumanConnected(listener))
+    {
+        g_MuteCheckMaskGeneration[listener] = g_MuteCheckGeneration;
+        if (!g_MuteCheckRefreshPending[listener])
+        {
+            g_MuteCheckRefreshPending[listener] = true;
+            RequestFrame(MuteCheck_RefreshAfterMask, GetClientSerial(listener));
+        }
+    }
+    return Plugin_Continue;
+}
+
+bool MuteCheck_HasMuted(int listener, int target)
+{
+    return listener > 0 && listener <= MaxClients
+        && target > 0 && target <= MaxClients
+        && g_MuteCheckMuted[listener][target];
+}
+
 void MuteCheck_Initialize()
 {
     g_MuteCheckTagCvar = CreateConVar(
@@ -25,6 +96,16 @@ void MuteCheck_Initialize()
 
     g_MuteCheckTagCvar.GetString(g_MuteCheckTag, sizeof(g_MuteCheckTag));
     g_MuteCheckTagCvar.AddChangeHook(MuteCheck_OnTagChanged);
+    AddCommandListener(MuteCheck_OnVoiceMask, "vban");
+
+    // A plugin reload can happen after connected clients sent their masks.
+    for (int listener = 1; listener <= MaxClients; listener++)
+    {
+        if (MuteCheck_IsHumanConnected(listener))
+        {
+            MuteCheck_RefreshListener(listener, g_MuteCheckGeneration);
+        }
+    }
 }
 
 public void MuteCheck_OnTagChanged(ConVar convar, const char[] oldValue, const char[] newValue)
@@ -52,7 +133,7 @@ int MuteCheck_CountMutedClients(int listener)
     {
         if (target != listener
             && MuteCheck_IsHumanInGame(target)
-            && IsClientMuted(listener, target))
+            && MuteCheck_HasMuted(listener, target))
         {
             count++;
         }
@@ -91,7 +172,7 @@ static void MuteCheck_ReplyForTarget(int client, int target)
             continue;
         }
 
-        if (IsClientMuted(listener, target))
+        if (MuteCheck_HasMuted(listener, target))
         {
             mutedCount++;
             MuteCheck_AppendClientName(muteMessage, sizeof(muteMessage), listener);
