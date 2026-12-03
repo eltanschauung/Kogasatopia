@@ -57,6 +57,8 @@ void CancelPendingLotteryCall()
         KillTimer(g_LotteryCallTimer);
         g_LotteryCallTimer = null;
     }
+    g_LotteryCallSelectionPending = false;
+    g_LotteryCallSelectionGeneration++;
     g_LotteryCallRequesterUserId = 0;
     g_LotteryCallLotteryId = 0;
 }

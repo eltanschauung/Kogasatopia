@@ -59,6 +59,8 @@ float g_NextLotteryTicketMutationAt[MAXPLAYERS + 1];
 
 Handle g_LotteryDrawTimer = null;
 Handle g_LotteryCallTimer = null;
+bool g_LotteryCallSelectionPending = false;
+int g_LotteryCallSelectionGeneration = 0;
 int g_LotteryCallRequesterUserId = 0;
 int g_LotteryCallLotteryId = 0;
 int g_LotteryCallDeadline = 0;
