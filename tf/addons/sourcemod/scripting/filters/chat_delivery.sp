@@ -94,14 +94,24 @@ static void Filters_PrintRecreatedChat(int receiver, int sender, const char[] me
     EndMessage();
 }
 
+bool Filters_HidesMutedSender(int receiver, int sender)
+{
+    return g_bMuteMode[receiver]
+        && MuteCheck_HasMuted(receiver, sender)
+        && Filters_GetAdminsDbLevel(receiver) >= FILTERS_MUTE_MODE_MIN_LEVEL;
+}
+
 void Filters_SendChatToReceiver(int receiver, int sender, const char[] message, const char[] senderMessage = "")
 {
     if (receiver <= 0 || !IsClientInGame(receiver))
     {
         return;
     }
-
-
+    // Sender is routing context only. Keep the existing rendered chat payload.
+    if (Filters_HidesMutedSender(receiver, sender))
+    {
+        return;
+    }
 
     if (Filters_HasMutedArchivedSpeakers(receiver) && Filters_IsConnectedParseeClient(sender))
     {

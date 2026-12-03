@@ -136,6 +136,8 @@ void ProcessCookies(int client)
 
     GetClientCookie(client, g_hCookieMuteArchivedSpeakers, cookie, sizeof(cookie));
     g_bMuteArchivedSpeakers[client] = StrEqual(cookie, "1");
+    GetClientCookie(client, g_hCookieMuteMode, cookie, sizeof(cookie));
+    g_bMuteMode[client] = StrEqual(cookie, "1");
 
     Filters_RefreshAdminDbStatus(client);
 
@@ -444,6 +446,8 @@ public void Filters_OnMemomanChanged(ConVar convar, const char[] oldValue, const
 public void OnClientConnected(int client)
 {
     FiltersDeafen_ResetClient(client);
+    MuteCheck_ResetClient(client);
+    g_bMuteMode[client] = false;
     g_iVoiceGroup[client] = 0;
 }
 
@@ -461,6 +465,8 @@ public void OnClientPutInServer(int client)
 public void OnClientDisconnect(int client)
 {
     Filters_ClearDisguise(client);
+    MuteCheck_ResetClient(client);
+    g_bMuteMode[client] = false;
     g_bMuteArchivedSpeakers[client] = false;
     Filters_ResetBlacklistChatRateLimit(client);
     g_TidyChatSuppressNextTeamAlert[client] = false;

@@ -118,8 +118,11 @@ int g_iBlacklistFiltersDisabledUntil = 0;
 Handle g_hCookieFilterWhitelist;
 Handle g_hCookieredlist;
 Handle g_hCookieMuteArchivedSpeakers;
+Handle g_hCookieMuteMode;
 Handle g_hChatFrontend;
 bool g_bMuteArchivedSpeakers[MAXPLAYERS + 1];
+bool g_bMuteMode[MAXPLAYERS + 1];
+#define FILTERS_MUTE_MODE_MIN_LEVEL 2
 char g_NameColors[MAXPLAYERS + 1][32];
 char g_NamePatterns[MAXPLAYERS + 1][NAME_PATTERN_MAX];
 Handle g_sEnabled = INVALID_HANDLE;

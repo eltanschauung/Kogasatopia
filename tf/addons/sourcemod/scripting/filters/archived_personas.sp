@@ -618,7 +618,8 @@ static void Filters_RenderArchivedSpeakerMessage(ArchivedSpeaker speaker,
         for (int client = 1; client <= MaxClients; client++)
         {
             if (client == skipClient || !Filters_ShouldReceiveChat(client, 0)
-                || Filters_HasMutedArchivedSpeakers(client))
+                || Filters_HasMutedArchivedSpeakers(client)
+                || (liveParseeReplacement && Filters_HidesMutedSender(client, skipClient)))
             {
                 continue;
             }

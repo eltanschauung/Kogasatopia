@@ -121,12 +121,44 @@ bool Filters_AcceptChatMessage(int client)
     return true;
 }
 
-bool Filters_IsGradientChatCommand(const char[] message)
+bool Filters_IsPrivateChatCommand(const char[] message)
 {
     char token[32];
     BreakString(message, token, sizeof(token));
     return StrEqual(token, "!gradient", false) || StrEqual(token, "/gradient", false)
-        || StrEqual(token, "!hue", false) || StrEqual(token, "/hue", false);
+        || StrEqual(token, "!hue", false) || StrEqual(token, "/hue", false)
+        || StrEqual(token, "!mutemode", false) || StrEqual(token, "/mutemode", false);
+}
+
+public Action Command_MuteMode(int client, int args)
+{
+    if (!Filters_IsRealClientInGame(client))
+    {
+        return Plugin_Handled;
+    }
+    if (Filters_GetAdminsDbLevel(client) < FILTERS_MUTE_MODE_MIN_LEVEL)
+    {
+        CPrintToChat(client, "{magenta}[Filters]{d} Your whitelist level isn't high enough to use this command.");
+        return Plugin_Handled;
+    }
+    if (!AreClientCookiesCached(client))
+    {
+        CPrintToChat(client, "{magenta}[Filters]{d} Your preferences are still loading.");
+        return Plugin_Handled;
+    }
+
+    ProcessCookies(client);
+    g_bMuteMode[client] = !g_bMuteMode[client];
+    SetClientCookie(client, g_hCookieMuteMode, g_bMuteMode[client] ? "1" : "0");
+    if (g_bMuteMode[client])
+    {
+        CPrintToChat(client, "{magenta}[Filters]{d} You'll no longer see the chat messages of clients you have muted.");
+    }
+    else
+    {
+        CPrintToChat(client, "{magenta}[Filters]{d} You can now see the chat messages of clients you have muted.");
+    }
+    return Plugin_Handled;
 }
 
 public Action Command_Gradient(int client, int args)
@@ -165,9 +197,8 @@ public Action OnClientSayCommand(int client, const char[] command, const char[] 
         && (sourceModCommand || passthroughSayAlias || sArgs[0] == '/'))
         return Plugin_Stop;
 
-    // Let SourceMod dispatch the registered command exactly once, for either
-    // chat prefix. Plugin_Stop here would also suppress /gradient execution.
-    if (sourceModCommand && Filters_IsGradientChatCommand(sArgs))
+    // Suppress the chat line while letting SourceMod dispatch the command once.
+    if (sourceModCommand && Filters_IsPrivateChatCommand(sArgs))
         return Plugin_Handled;
 
     // All slash-prefixed chat is silent, including unknown commands. Handled

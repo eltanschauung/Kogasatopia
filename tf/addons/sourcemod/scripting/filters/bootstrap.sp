@@ -108,6 +108,7 @@ static void Filters_RegisterCookies()
     g_hCookieFilterWhitelist = RegClientCookie("filter_filterwhitelist", "Player is whitelisted from word filters only", CookieAccess_Protected);
     g_hCookieredlist = RegClientCookie("filter_redlist", "Player cannot hear blacklisted clients", CookieAccess_Protected);
     g_hCookieMuteArchivedSpeakers = RegClientCookie("filters_mute_parsee", "Player does not receive Parsee or Memoman messages", CookieAccess_Protected);
+    g_hCookieMuteMode = RegClientCookie("filters_mute_mode", "Hide chat from players this client has muted", CookieAccess_Protected);
 }
 
 static void Filters_RegisterCommands()
@@ -137,6 +138,7 @@ static void Filters_RegisterCommands()
     // sm_memo remains reserved for the Points Store event.
     RegConsoleCmd("sm_bruh", Command_RandomMemomanMessage, "Print a random archived Memoman message.");
     RegConsoleCmd("sm_muteparsee", Command_MuteParsee, "Toggle Parsee and Memoman messages.");
+    RegConsoleCmd("sm_mutemode", Command_MuteMode, "Toggle chat from players you have muted.");
     RegAdminCmd("sm_migrate", Command_PrenameMigrate, ADMFLAG_SLAY, "sm_migrate - Migrates legacy name rules to SteamID rules for connected clients");
     RegConsoleCmd("sm_websay", Command_WebSay, "Relay a web chat message to all players");
     RegAdminCmd("sm_disguise", Command_Disguise, ADMFLAG_CHAT, "sm_disguise <name|steamid64> - Disguise your chat identity until reset");
