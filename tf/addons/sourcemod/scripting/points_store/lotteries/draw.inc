@@ -33,7 +33,7 @@ public Action Command_DoLottery(int client, int args)
     }
 
     if (g_LotteryCallDeadline < GetTime()
-        && (g_CurrentLotteryEqual || g_CurrentLotterySuper || g_LotteryCallDeadline > 0))
+        && g_LotteryCallDeadline > 0)
     {
         ResetLotteryCallState();
     }
@@ -55,18 +55,25 @@ public Action Command_DoLottery(int client, int args)
 
     int specialLotteryRoll = GetRandomInt(1, 100);
     g_LotteryCallDeadline = GetTime() + callDelay;
-    if (g_CurrentLotterySuper || (!g_CurrentLotteryEqual && specialLotteryRoll <= 35))
+    if (g_CurrentLotterySuper || (!IsSpecialLotteryCall() && specialLotteryRoll <= 35))
     {
         SetCurrentLotterySuper(true);
         CPrintToChatAll("%s[Lotto]{default} A {gold}SUPER LOTTERY{default} is being called soon, {gold}!bet{default} no longer has a size limit!", colorTag);
     }
-    else if (g_CurrentLotteryEqual || specialLotteryRoll <= 70)
+    else if (g_CurrentLotteryEqual || (!IsSpecialLotteryCall() && specialLotteryRoll <= 70))
     {
         SetCurrentLotteryEqual(true);
         CPrintToChatAll(
             "%s[Lotto]{default} An {gold}Equal Lottery{default} is being called soon, {gold}all tickets will have a value of %d!",
             colorTag,
             GetLotteryEqualTicketValue());
+    }
+    else if (g_CurrentLotteryMaxTicketValue > 0 || specialLotteryRoll <= 85)
+    {
+        SetCurrentLotteryMaxValue();
+        CPrintToChatAll(
+            "%s[Lotto]{default} A {gold}Max Value Lotto{default} is being called soon. Maximum ticket value: {gold}%d{default}.",
+            colorTag, g_CurrentLotteryMaxTicketValue);
     }
     else
     {
@@ -594,6 +601,7 @@ public void SQL_OnLotteryFinished(Database db, DBResultSet results, const char[]
         g_CurrentLotterySuper = false;
         g_CurrentLotteryEqual = false;
         g_CurrentLotteryEqualTicketValue = 0;
+        g_CurrentLotteryMaxTicketValue = 0;
         g_LotteryCallDeadline = 0;
         g_LotteryEqualRefundInProgress = false;
         ClearAllClientLotteryCaches();
@@ -635,6 +643,7 @@ public void SQL_OnLotteryFinished(Database db, DBResultSet results, const char[]
     g_CurrentLotterySuper = false;
     g_CurrentLotteryEqual = false;
     g_CurrentLotteryEqualTicketValue = 0;
+    g_CurrentLotteryMaxTicketValue = 0;
     g_LotteryCallDeadline = 0;
     g_LotteryEqualRefundInProgress = false;
     ClearAllClientLotteryCaches();

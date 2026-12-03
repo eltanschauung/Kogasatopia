@@ -22,6 +22,8 @@
 #define LOTTO_TICKET_MUTATION_COOLDOWN 2.0
 #define LOTTO_CALL_WARNING_SECONDS 60
 #define LOTTO_EMPTY_RETRY_SECONDS 300
+#define LOTTO_MIN_DRAW_CAP 200
+#define LOTTO_MAX_DRAW_CAP 700
 
 ConVar g_CvarLotteryDisabled = null;
 ConVar g_CvarLotteryMaxTicketValue = null;
@@ -44,6 +46,7 @@ char g_CurrentLotteryHashColor[BP_CURRENCY_COLOR_MAX + 2];
 bool g_CurrentLotterySuper = false;
 bool g_CurrentLotteryEqual = false;
 int g_CurrentLotteryEqualTicketValue = 0;
+int g_CurrentLotteryMaxTicketValue = 0;
 bool g_LotteryEqualRefundInProgress = false;
 
 bool g_LotteryWaitingCustom[MAXPLAYERS + 1];
