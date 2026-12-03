@@ -13,7 +13,7 @@ public Action Command_DoLottery(int client, int args)
         return Plugin_Handled;
     }
 
-    if (g_LotteryCallTimer != null)
+    if (g_LotteryCallTimer != null || g_LotteryCallSelectionPending)
     {
         // The cron caller must not announce or replace a silent empty retry.
         if (client > 0)
@@ -39,7 +39,87 @@ public Action Command_DoLottery(int client, int args)
     }
     g_LotteryCallRequesterUserId = client > 0 ? GetClientUserId(client) : 0;
     g_LotteryCallLotteryId = g_CurrentLotteryId;
+    g_LotteryCallSelectionPending = true;
+    SelectLotteryCall(g_LotteryCallSelectionGeneration);
+    return Plugin_Handled;
+}
 
+static void SelectLotteryCall(int generation)
+{
+    if (!g_LotteryCallSelectionPending || generation != g_LotteryCallSelectionGeneration)
+    {
+        return;
+    }
+    if (!IsLotteryEnabled() || !g_DatabaseReady || g_Database == null
+        || g_LotteryCallLotteryId != g_CurrentLotteryId)
+    {
+        CancelPendingLotteryCall();
+        return;
+    }
+    if (g_LotteryPendingTicketWrites > 0 || g_LotteryEqualRefundInProgress)
+    {
+        g_LotteryCallTimer = CreateTimer(0.25, Timer_SelectLotteryCall, generation, TIMER_FLAG_NO_MAPCHANGE);
+        if (g_LotteryCallTimer == null)
+        {
+            ReplyToLotteryRequester(g_LotteryCallRequesterUserId, "[Lotto] Could not schedule lottery mode selection.");
+            CancelPendingLotteryCall();
+        }
+        return;
+    }
+
+    // Read all tickets for this lottery, including those held by offline players.
+    char query[256];
+    FormatEx(query, sizeof(query), "SELECT 1 FROM %s WHERE lottery_id=%d AND ticket_value>600 LIMIT 1",
+        LOTTO_TICKET_TABLE, g_LotteryCallLotteryId);
+    g_Database.Query(SQL_OnLotteryCallTicketsLoaded, query, generation);
+}
+
+public Action Timer_SelectLotteryCall(Handle timer, any generation)
+{
+    g_LotteryCallTimer = null;
+    SelectLotteryCall(generation);
+    return Plugin_Stop;
+}
+
+enum LotteryCallMode
+{
+    LotteryCall_Normal,
+    LotteryCall_Uncapped,
+    LotteryCall_Equal,
+    LotteryCall_MaxValue
+};
+
+static LotteryCallMode PickLotteryCallMode(int roll, bool hasHighTicket)
+{
+    int weightedModeChance = hasHighTicket ? 8 : 15;
+    if (roll <= 15) return LotteryCall_Uncapped;
+    if (roll <= 15 + weightedModeChance) return LotteryCall_Equal;
+    if (roll <= 15 + 2 * weightedModeChance) return LotteryCall_MaxValue;
+    return LotteryCall_Normal;
+}
+
+public void SQL_OnLotteryCallTicketsLoaded(Database db, DBResultSet results, const char[] error, any generation)
+{
+    if (!g_LotteryCallSelectionPending || generation != g_LotteryCallSelectionGeneration)
+    {
+        return;
+    }
+    if (!IsLotteryEnabled() || !g_DatabaseReady || g_Database == null
+        || g_LotteryCallLotteryId != g_CurrentLotteryId)
+    {
+        CancelPendingLotteryCall();
+        return;
+    }
+    if (results == null || error[0])
+    {
+        LogError("[points_store] Failed to check lottery ticket values: %s", error);
+        ReplyToLotteryRequester(g_LotteryCallRequesterUserId, "[Lotto] Could not check current tickets.");
+        CancelPendingLotteryCall();
+        return;
+    }
+
+    LotteryCallMode mode = PickLotteryCallMode(GetRandomInt(1, 100), results.FetchRow());
+    g_LotteryCallSelectionPending = false;
     char colorTag[BP_CURRENCY_COLOR_MAX + 2];
     GetCurrencyColorTag(colorTag, sizeof(colorTag));
     int callDelay = LOTTO_CALL_WARNING_SECONDS;
@@ -47,20 +127,18 @@ public Action Command_DoLottery(int client, int args)
     g_LotteryCallTimer = CreateTimer(float(callDelay), Timer_LotteryCall, _, TIMER_FLAG_NO_MAPCHANGE);
     if (g_LotteryCallTimer == null)
     {
-        g_LotteryCallRequesterUserId = 0;
-        g_LotteryCallLotteryId = 0;
-        ReplyToCommand(client, "[Lotto] Could not schedule the lottery draw.");
-        return Plugin_Handled;
+        ReplyToLotteryRequester(g_LotteryCallRequesterUserId, "[Lotto] Could not schedule the lottery draw.");
+        CancelPendingLotteryCall();
+        return;
     }
 
-    int specialLotteryRoll = GetRandomInt(1, 100);
     g_LotteryCallDeadline = GetTime() + callDelay;
-    if (g_CurrentLotterySuper || (!IsSpecialLotteryCall() && specialLotteryRoll <= 35))
+    if (g_CurrentLotterySuper || (!IsSpecialLotteryCall() && mode == LotteryCall_Uncapped))
     {
         SetCurrentLotterySuper(true);
         CPrintToChatAll("%s[Lotto]{default} A {gold}SUPER LOTTERY{default} is being called soon, {gold}!bet{default} no longer has a size limit!", colorTag);
     }
-    else if (g_CurrentLotteryEqual || (!IsSpecialLotteryCall() && specialLotteryRoll <= 70))
+    else if (g_CurrentLotteryEqual || (!IsSpecialLotteryCall() && mode == LotteryCall_Equal))
     {
         SetCurrentLotteryEqual(true);
         CPrintToChatAll(
@@ -68,7 +146,7 @@ public Action Command_DoLottery(int client, int args)
             colorTag,
             GetLotteryEqualTicketValue());
     }
-    else if (g_CurrentLotteryMaxTicketValue > 0 || specialLotteryRoll <= 85)
+    else if (g_CurrentLotteryMaxTicketValue > 0 || mode == LotteryCall_MaxValue)
     {
         SetCurrentLotteryMaxValue();
         CPrintToChatAll(
@@ -80,7 +158,6 @@ public Action Command_DoLottery(int client, int args)
         PersistLotteryCallState();
         CPrintToChatAll("%s[Lotto]{default} A lottery is being called soon, {gold}!bet{default} now!", colorTag);
     }
-    return Plugin_Handled;
 }
 
 public Action Timer_LotteryCall(Handle timer, any data)
