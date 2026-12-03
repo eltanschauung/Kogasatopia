@@ -26,6 +26,7 @@ bool g_bPlayerRequestedScramble[MAXPLAYERS + 1];
 bool g_bPlayerRequestedSurrender[MAXPLAYERS + 1];
 int g_iPlayerSurrenderVoteTeam[MAXPLAYERS + 1];
 int g_iScrambleVoteRequests = 0;
+Handle g_hScrambleVoteRetry = null;
 bool g_bVoteRunning = false;
 bool g_bNativeVotes = false;
 bool g_bVoteAllowLowPop = false;
