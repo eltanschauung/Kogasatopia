@@ -58,20 +58,21 @@ void RemoveHatIndex(int client, int hatIndex)
 	}
 
 	int ent = EntRefToEntIndex(g_iHatRef[client][hatIndex]);
-	if (ent != INVALID_ENT_REFERENCE)
+	int hideEnt = EntRefToEntIndex(g_iHideHatRef[client][hatIndex]);
+	g_iHatRef[client][hatIndex] = INVALID_ENT_REFERENCE;
+	g_iHideHatRef[client][hatIndex] = INVALID_ENT_REFERENCE;
+	g_iHatEquippedClass[client][hatIndex] = 0;
+
+	if (ent > MaxClients && IsValidEntity(ent))
 	{
 		CustomHats_RemoveWearableParticle(ent);
 		RemoveEntity(ent);
 	}
-	g_iHatRef[client][hatIndex] = INVALID_ENT_REFERENCE;
-	g_iHatEquippedClass[client][hatIndex] = 0;
 
-	int hideEnt = EntRefToEntIndex(g_iHideHatRef[client][hatIndex]);
-	if (hideEnt != INVALID_ENT_REFERENCE)
+	if (hideEnt > MaxClients && IsValidEntity(hideEnt))
 	{
 		RemoveEntity(hideEnt);
 	}
-	g_iHideHatRef[client][hatIndex] = INVALID_ENT_REFERENCE;
 }
 
 void RemoveHat(int client, int hatIndex)
