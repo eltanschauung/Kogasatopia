@@ -339,6 +339,7 @@ static int OnLoadoutSlotMenuEvent(Menu menu, MenuAction action, int param1, int 
 		}
 		case MenuAction_Cancel: {
 			int client = param1;
+			if (!Weapons_IsClientInGame(client)) return 0;
 			EmitSoundToClient(client, SOUND_MENU_BUTTON_CLOSE);
 		}
 	}
@@ -493,6 +494,7 @@ static int OnEquipMenuEvent(Menu menu, MenuAction action, int param1, int param2
 		case MenuAction_Cancel: {
 			int client = param1;
 			int reason = param2;
+			if (!Weapons_IsClientInGame(client)) return 0;
 			
 			EmitSoundToClient(client, SOUND_MENU_BUTTON_CLOSE);
 			if (reason == MenuCancel_ExitBack) {
