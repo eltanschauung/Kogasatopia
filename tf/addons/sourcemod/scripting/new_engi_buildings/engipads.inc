@@ -376,6 +376,10 @@ public void ObjectBuilt(Event event, const char[] name, bool dontBroadcast)
 
     int builder = GetClientOfUserId(event.GetInt("userid"));
     int obj = event.GetInt("index");
+    if (!Client_IsInGame(builder) || obj <= MaxClients || obj >= sizeof(g_iPadType)
+        || !IsValidEntity(obj) || !HasEntProp(obj, Prop_Send, "m_bCarryDeploy"))
+        return;
+
     bool deployed = !GetEntProp(obj, Prop_Send, "m_bCarryDeploy");
 
     int padForce = cvarPads[PadForce].IntValue;
@@ -401,11 +405,16 @@ public void ObjectBuilt(Event event, const char[] name, bool dontBroadcast)
         PrintPadTypeNameToClient(g_iPadType[obj], builder);
     }
 
-    int wrench = GetPlayerWeaponSlot(builder, 2);
-    if (padsEnabled)
-        WeaponsAttrib_SetByName(wrench, ATTRIBUTE_BUILD_SPEED, ATTRIBUTE_BUILD_SPEED_FACTOR);
-    else
-        WeaponsAttrib_RemoveByName(wrench, ATTRIBUTE_BUILD_SPEED);
+    // Slot 2 can be empty during a loadout change. Pad conversion and minimum
+    // teleporter level handling do not require a melee weapon.
+    int wrench = GetPlayerWeaponSlot(builder, TFWeaponSlot_Melee);
+    if (wrench > MaxClients && IsValidEntity(wrench) && HasEntProp(wrench, Prop_Send, "m_AttributeList"))
+    {
+        if (padsEnabled)
+            WeaponsAttrib_SetByName(wrench, ATTRIBUTE_BUILD_SPEED, ATTRIBUTE_BUILD_SPEED_FACTOR);
+        else
+            WeaponsAttrib_RemoveByName(wrench, ATTRIBUTE_BUILD_SPEED);
+    }
 
     QueueMinimumTeleporter(obj);
 }
