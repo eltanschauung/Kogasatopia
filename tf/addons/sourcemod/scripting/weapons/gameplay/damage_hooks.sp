@@ -197,8 +197,8 @@ Action WeaponsProfiled_OnTakeDamage(int client, int &attacker, int &inflictor, f
 		}
 	}
 
-	bool validWeapon = (weapon > MaxClients && IsValidEntity(weapon));
-	int wepindex = (validWeapon ? GetEntProp(weapon, Prop_Send, "m_iItemDefinitionIndex") : -1);
+	int wepindex = weapon > MaxClients ? GetEntityItemDefinitionIndex(weapon) : -1;
+	bool validWeapon = wepindex != -1;
 
 	if (damagecustom == SANDMAN_DAMAGE_CUSTOM)
 	{
