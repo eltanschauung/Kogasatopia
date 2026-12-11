@@ -1,7 +1,7 @@
 #pragma semicolon 1
 #pragma newdecls required
 #include <sourcemod>
-#include <tf2utils>
+#include <tf2_stocks>
 #include <rtd2>
 
 public Plugin myinfo = {
@@ -68,8 +68,8 @@ void ManagePerk(int client, Perk perk, bool enabled, RTDRemoveReason reason, con
 #define IsClientInGame ProbeInGame
 #define IsFakeClient ProbeFake
 #define IsValidEntity ProbeEntity
-#define TF2Util_IsEntityWeapon ProbeWeapon
-#define TF2Util_GetWeaponSlot ProbeSlot
+#define WeaponsUtil_IsEntityWeapon ProbeWeapon
+#define WeaponsUtil_GetWeaponSlot ProbeSlot
 #define CPrintToChat ProbeChat
 #define CPrintToChatEx ProbeChatEx
 #include "plugin_errors_under_test.inc"
@@ -110,6 +110,16 @@ public void OnPluginStart() {
     Check(g_hRollers.GetPerk(1) == null, "closed registered handle is never dereferenced");
     g_hRollers.Reset(1);
     Check(g_hRollers.GetPerk(1) == null, "reset invalidates perk ID");
+
+    Handle closedTimer = CreateTimer(60.0, ProbeIdleTimer);
+    g_hRollers.SetTimer(1, closedTimer);
+    delete closedTimer;
+    PerkList closedHistory = new PerkList();
+    g_hRollers.SetPerkHistory(1, closedHistory);
+    delete closedHistory;
+    g_hRollers.Reset(1);
+    Check(g_hRollers.GetTimer(1) == null, "reset forgets an already closed timer");
+    Check(g_hRollers.GetPerkHistory(1) == null, "reset forgets an already closed history");
 
     Check(!IsValidAnnouncerClient(0) && !IsValidAnnouncerClient(MAXPLAYERS + 1), "announcer index bounds");
     Announcer_MessageClient(1, 1, "test");

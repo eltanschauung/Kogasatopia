@@ -22,9 +22,9 @@ methodmap Rollers < ArrayList
 	{
 		ArrayList data = new ArrayList(8, MAXPLAYERS + 1);
 
-		for (int i = 1; i <= MaxClients; ++i)
+		for (int i = 1; i <= MAXPLAYERS; ++i)
 		{
-			for (int block = 0; block <= 6; ++block)
+			for (int block = 0; block < 8; ++block)
 				data.Set(i, 0, block); // init to false/0/null
 			data.Set(i, -1, 4);
 		}
@@ -64,7 +64,13 @@ methodmap Rollers < ArrayList
 
 	public PerkList GetPerkHistory(int client)
 	{
-		return view_as<PerkList>(this.Get(client, 3));
+		PerkList list = view_as<PerkList>(this.Get(client, 3));
+		if (list != null && !IsValidHandle(list))
+		{
+			this.SetPerkHistory(client, null);
+			return null;
+		}
+		return list;
 	}
 
 	public void SetPerkHistory(int client, PerkList val)
@@ -97,7 +103,8 @@ methodmap Rollers < ArrayList
 	{
 		Handle timer = this.GetTimer(client);
 		this.SetTimer(client, null);
-		delete timer;
+		if (timer != null && IsValidHandle(timer))
+			delete timer;
 	}
 
 	public Handle GetHud(int client)
