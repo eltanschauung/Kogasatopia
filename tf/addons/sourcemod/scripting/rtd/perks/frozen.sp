@@ -44,6 +44,7 @@
 #define DETACH_GROUND_DISTANCE 5.0
 
 static Perk g_ePerkFrozen = null;
+static bool g_bFrozenRedirectingDamage[MAXPLAYERS + 1];
 
 enum Frozen_State
 {
@@ -523,7 +524,17 @@ void Frozen_DuplicateAndAttachWearable(const int iOriginalWearable, const int iT
 void Frozen_OnTakeDamage(int client, int iAttacker, int iInflictor, float fDamage, int iType, float fPos[3], bool bFriendly)
 {
 	if (!bFriendly)
+	{
+		// TakeDamage runs SDKHooks again. Only Frozen's own hook should pass
+		// the redirected hit through, so other damage handlers still see it.
+		int userid = GetClientUserId(client);
+		g_bFrozenRedirectingDamage[client] = true;
 		TakeDamage(client, iInflictor, iAttacker, fDamage * Cache[client].Resistance, iType);
+		g_bFrozenRedirectingDamage[client] = false;
+		if (GetClientOfUserId(userid) != client || !IsClientInGame(client)
+			|| !IsPlayerAlive(client) || g_hRollers.GetPerk(client) != g_ePerkFrozen)
+			return;
+	}
 
 	if (!Cache[client].IsBreakable)
 		return;
@@ -573,6 +584,9 @@ void Frozen_OnTakeDamage(int client, int iAttacker, int iInflictor, float fDamag
 
 public Action Frozen_OnTakeDamageClient(int client, int &iAttacker, int &iInflictor, float &fDamage, int &iType, int &iWeapon, float fForce[3], float fPos[3], int iCustom)
 {
+	if (g_bFrozenRedirectingDamage[client])
+		return Plugin_Continue;
+
 	if (!(1 <= iAttacker <= MaxClients))
 		return Plugin_Handled;
 
