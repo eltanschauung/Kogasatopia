@@ -559,7 +559,7 @@ public Action Timer_LotteryReveal(Handle timer, any data)
         g_LotteryDrawTokens.GetString(g_LotteryDrawIndex, token, sizeof(token));
         for (int client = 1; client <= MaxClients; client++)
         {
-            if (!IsClientAuthorizedHuman(client))
+            if (!IsClientInGame(client) || !IsClientAuthorizedHuman(client))
             {
                 continue;
             }
