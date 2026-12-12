@@ -31,7 +31,7 @@ public void OnMapStart() {
     WhitelistPolicy_ResetTransactions();
     ReloadPolicy();
 }
-public void OnConfigsExecuted() { ReloadPolicy(); }
+// OnMapStart reloads file changes. A map config changing the path fires this hook.
 public void OnWhitelistPathChanged(ConVar convar, const char[] oldValue, const char[] newValue) { ReloadPolicy(); }
 
 bool ReloadPolicy() {

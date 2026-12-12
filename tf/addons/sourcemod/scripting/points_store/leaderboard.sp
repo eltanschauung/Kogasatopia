@@ -202,19 +202,21 @@ void CurrencyLeaderboard_RefreshIfRequested()
         || !g_DatabaseReady || g_Database == null) return;
     g_CurrencyLeaderboardRefreshRequested = false;
     g_CurrencyLeaderboardInFlight = true;
+    // Limit first. Cast only the lookup value so MariaDB can use both SteamID indexes.
     char cacheJoin[128], nameJoin[128];
     strcopy(cacheJoin, sizeof(cacheJoin), g_IsMySql
-        ? "BINARY pc.steamid = BINARY b.steamid64" : "pc.steamid = b.steamid64");
+        ? "pc.steamid = BINARY b.steamid64" : "pc.steamid = b.steamid64");
     strcopy(nameJoin, sizeof(nameJoin), g_IsMySql
-        ? "BINARY fs.steamid64 = BINARY b.steamid64" : "fs.steamid64 = b.steamid64");
+        ? "fs.steamid64 = BINARY b.steamid64" : "fs.steamid64 = b.steamid64");
     char query[1400];
     FormatEx(query, sizeof(query),
         "SELECT b.steamid64, b.balance, COALESCE(NULLIF(pr.newname,''), NULLIF(fs.last_name,''), b.steamid64), COALESCE(NULLIF(pc.name_color,''), 'gold') "
-        ... "FROM %s b LEFT JOIN whaletracker_points_cache pc ON %s "
+        ... "FROM (SELECT steamid64, balance FROM %s WHERE balance > 0 ORDER BY balance DESC, steamid64 ASC LIMIT %d) b "
+        ... "LEFT JOIN whaletracker_points_cache pc ON %s "
         ... "LEFT JOIN prename_rules pr ON pr.pattern = b.steamid64 "
         ... "LEFT JOIN filters_steam_names fs ON %s "
-        ... "WHERE b.balance > 0 ORDER BY b.balance DESC, b.steamid64 ASC LIMIT %d",
-        BP_BALANCE_TABLE, cacheJoin, nameJoin, CURRENCY_LEADERBOARD_LIMIT);
+        ... "ORDER BY b.balance DESC, b.steamid64 ASC LIMIT %d",
+        BP_BALANCE_TABLE, CURRENCY_LEADERBOARD_LIMIT, cacheJoin, nameJoin, CURRENCY_LEADERBOARD_LIMIT);
     g_Database.Query(PointsStore_CacheCurrencyLeaderboard, query, g_CurrencyLeaderboardGeneration);
 }
 

@@ -57,7 +57,6 @@ void CustomHats_OnPluginStart()
 void CustomHats_OnConfigsExecuted()
 {
 	RemoveAllHats();
-	LoadConfig();
 	for (int client = 1; client <= MaxClients; client++)
 	{
 		if (g_bHatStateLoaded[client] && NormalizeClientHatSlots(client))
@@ -66,7 +65,6 @@ void CustomHats_OnConfigsExecuted()
 		}
 	}
 	RecalculateAllClientEnabledHatCounts();
-	PrecacheConfiguredHats();
 	RefreshAllClientHats();
 }
 

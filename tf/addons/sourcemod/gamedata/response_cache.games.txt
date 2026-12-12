@@ -1,0 +1,19 @@
+"Games"
+{
+    "tf"
+    {
+        "Signatures"
+        {
+            "BuildResponses"
+            {
+                "library" "server"
+                "linux" "@_ZN22CDefaultResponseSystem38BuildCustomResponseSystemGivenCriteriaEPKcS1_R14AI_CriteriaSetf"
+            }
+            "FindIndex"
+            {
+                "library" "server"
+                "linux" "@_ZNK14AI_CriteriaSet18FindCriterionIndexEPKc"
+            }
+        }
+    }
+}
