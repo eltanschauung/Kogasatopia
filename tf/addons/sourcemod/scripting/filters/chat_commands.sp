@@ -275,12 +275,16 @@ public Action OnClientSayCommand(int client, const char[] command, const char[] 
         Format(senderOutput, sizeof(senderOutput), "%s%s%s%s%s : %s", messageColorTag, dead, teamPrefix, displayName, messageColorTag, sArgs);
     }
 
+    char originalOutput[256];
+    strcopy(originalOutput, sizeof(originalOutput), hasPrivateOriginal ? senderOutput : output);
     ApplyFiltersIfNeeded(output, sizeof(output), context);
 
     // Both channels must pass moderation before triggering public effects.
     if (HandleRestrictedMessage(client, output, context)
         || HandleCordModeBlacklistedChat(client, output, context, teamChat))
     {
+        // Both restricted routes exclude the sender from monitoring and group delivery.
+        CPrintToChatEx(client, client, "%s", originalOutput);
         g_DisguiseChatInProgress[client] = false;
         return Filters_FinalizeChat(sourceModCommand, passthroughSayAlias);
     }
