@@ -13,13 +13,19 @@ reload, including an engine ConVar retained from an older CheckLag build.
 
 Mode 2 deliberately gives up callback attribution, network-loss/choke scans,
 kernel reads, strings and per-frame Profiler/self-profiler calls. Its frame
-path reads engine time and tick number, and stores only gaps >=30ms in a fixed
-64-row ring. Engine-time float precision is coarse on long-running servers:
+path reads engine time and only queries the tick for gaps >=30ms stored in a fixed
+64-row ring. The basic record includes frame_age_ms (-1 if no gap was captured).
+Engine-time float precision is coarse on long-running servers:
 these are approximate stall measurements, not microsecond timings. Frame
 gaps include engine work, other plugins, sleeping and scheduler delays.
 
+Weapons turns off producer admission before the tick read outside mode 3.
+Its optional inventory detours are attached or detached on the next frame
+after a mode or diagnostics change, never in the middle of an item callback.
+
 Mode 3 is **not** the old full mode 2 under another number. It advertises
-producer profiling on one tick in sixteen. The shared producer include caches
+producer profiling on one tick per sixteen-tick block, rotating the phase to
+avoid systematically missing periodic work. The shared producer include caches
 native availability/admission per tick, permits at most 32 timing starts per
 plugin on admitted ticks (nested scopes included), and submits only intervals
 >=0.25ms. The receiver independently caps scope submissions at 32 per tick.

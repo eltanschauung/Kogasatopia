@@ -84,6 +84,7 @@ StringMap gPaidSaysoundGroups;
 StringMap gGroupAliases;
 ArrayList gCommandNames;
 ArrayList gGroupNames;
+StringMap gGroupIndexes;
 ArrayList gRoundStartSirenReplacements;
 ArrayList gRoundStartSirenGroups;
 ArrayList gReadyRoundStartSirenReplacements;

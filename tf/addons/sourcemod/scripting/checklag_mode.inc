@@ -40,9 +40,16 @@ public any Native_CheckLagIsProfilingEnabled(Handle plugin, int params)
 {
     // Old compiled producers also receive sampling/backpressure, not merely
     // a renamed full-profiling mode. New producers cache this once per tick.
-    int tick = GetGameTickCount();
-    return g_CheckLagMode == 3 && tick % CHECKLAG_PROFILE_STRIDE == 0
-        && (tick != g_LagScopeBudgetTick || g_LagScopeBudgetUsed < CHECKLAG_SCOPE_TICK_BUDGET);
+    if (g_CheckLagMode == 3)
+    {
+        int tick = GetGameTickCount();
+        // Rotate the sampled phase so periodic work cannot hide at a fixed
+        // offset. All producers agree on one tick per block without RNG.
+        int phase = ((tick / CHECKLAG_PROFILE_STRIDE) * 5) % CHECKLAG_PROFILE_STRIDE;
+        return tick % CHECKLAG_PROFILE_STRIDE == phase
+            && (tick != g_LagScopeBudgetTick || g_LagScopeBudgetUsed < CHECKLAG_SCOPE_TICK_BUDGET);
+    }
+    return false;
 }
 
 void CheckLag_LogTickrateAlert(int tick, float current, float maximum)

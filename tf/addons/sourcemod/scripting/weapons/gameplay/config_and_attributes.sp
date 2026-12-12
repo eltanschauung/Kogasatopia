@@ -6,6 +6,28 @@ void WeaponsGameplay_SetConfig(KeyValues config)
 
 	g_hWeaponsGameplayConfig = new KeyValues(WEAPONS_CONFIG_ROOT);
 	g_hWeaponsGameplayConfig.Import(config);
+	g_WeaponsGameplaySections = new StringMap();
+	if (!g_hWeaponsGameplayConfig.GotoFirstSubKey(true))
+		return;
+
+	// Preserve the first matching section, including comma-separated IDs.
+	char itemKey[64], key[12];
+	int indexes[32], symbol;
+	do
+	{
+		g_hWeaponsGameplayConfig.GetSectionName(itemKey, sizeof(itemKey));
+		int count = ItemIndexes_Parse(itemKey, indexes, sizeof(indexes));
+		if (!count || !g_hWeaponsGameplayConfig.GetSectionSymbol(symbol))
+			continue;
+
+		for (int i = 0; i < count; i++)
+		{
+			IntToString(indexes[i], key, sizeof(key));
+			g_WeaponsGameplaySections.SetValue(key, symbol, false);
+		}
+	}
+	while (g_hWeaponsGameplayConfig.GotoNextKey(true));
+	g_hWeaponsGameplayConfig.Rewind();
 }
 
 public Action Command_ReloadWeaponsConfig(int client, int args)
@@ -49,26 +71,14 @@ static bool WeaponsGameplay_ItemKeyContainsIndex(const char[] itemKey, int index
 
 static bool WeaponsGameplay_JumpToConfiguredWeapon(int index)
 {
-	if (g_hWeaponsGameplayConfig == null)
+	char key[12];
+	int symbol;
+	IntToString(index, key, sizeof(key));
+	if (g_WeaponsGameplaySections == null || !g_WeaponsGameplaySections.GetValue(key, symbol))
 		return false;
 
 	g_hWeaponsGameplayConfig.Rewind();
-	if (!g_hWeaponsGameplayConfig.GotoFirstSubKey(true))
-		return false;
-
-	do
-	{
-		char itemKey[64];
-		g_hWeaponsGameplayConfig.GetSectionName(itemKey, sizeof(itemKey));
-		if (WeaponsGameplay_ItemKeyContainsIndex(itemKey, index))
-		{
-			return true;
-		}
-	}
-	while (g_hWeaponsGameplayConfig.GotoNextKey(true));
-
-	g_hWeaponsGameplayConfig.Rewind();
-	return false;
+	return g_hWeaponsGameplayConfig.JumpToKeySymbol(symbol);
 }
 
 static bool WeaponsGameplay_CurrentSectionContainsItemIndex(KeyValues kv, int index)
@@ -313,56 +323,32 @@ static void WeaponsGameplay_ApplyConfiguredAttributesImpl(int client, int index,
 	g_hWeaponsGameplayConfig.Rewind();
 }
 
-static float WeaponsGameplay_GetPrimaryClipBonusFromLoadout(int client)
+// Read one stable snapshot of the equipped slots after GiveNamedItem settles.
+// Primary clip and fuse take the largest value; pipebomb adjustments stack.
+void WeaponsGameplay_ApplyWearerAttributes(int client)
 {
-	float bestBonus = 0.0;
-
+	int primary = -1, secondary = -1;
+	float bestBonus, decrease, fizzleTime;
 	for (int slot = 0; slot <= WEAPON_SLOT_LAST; slot++)
 	{
 		int weapon = GetPlayerWeaponSlot(client, slot);
-		if (!Weapons_IsValidWeaponEntity(weapon))
-			continue;
+		if (!Weapons_IsValidWeaponEntity(weapon)) continue;
+		if (slot == WEAPON_SLOT_PRIMARY) primary = weapon;
+		if (slot == WEAPON_SLOT_SECONDARY) secondary = weapon;
 
-		float bonus = TF2CustAttr_GetFloat(weapon, ATTR_PRIMARY_CLIP_SIZE_BONUS, 0.0);
-		if (bonus > bestBonus)
-		{
-			bestBonus = bonus;
-		}
+		KeyValues attributes = WeaponsCustomAttributes_GetStruct(weapon, true);
+		if (attributes == null) continue;
+		float bonus = attributes.GetFloat(ATTR_PRIMARY_CLIP_SIZE_BONUS);
+		if (bonus > bestBonus) bestBonus = bonus;
+		decrease += attributes.GetFloat(ATTR_MAX_PIPEBOMBS_DECREASED_WEARER);
+		float duration = attributes.GetFloat(ATTR_STICKYBOMB_FIZZLE_TIME_WEARER);
+		if (duration > fizzleTime) fizzleTime = duration;
 	}
 
-	return bestBonus;
-}
-
-void WeaponsGameplay_ApplyPrimaryClipBonusFromLoadout(int client)
-{
-	if (!Weapons_IsClientInGame(client))
-		return;
-
-	int primary = GetPlayerWeaponSlot(client, WEAPON_SLOT_PRIMARY);
-	if (!Weapons_IsValidWeaponEntity(primary))
-		return;
-
-	float bonus = WeaponsGameplay_GetPrimaryClipBonusFromLoadout(client);
-	if (bonus <= 0.0)
-		return;
-
-	WeaponsAttrib_SetByName(primary, ATTR_CLIP_SIZE_BONUS, bonus);
-}
-
-static float WeaponsGameplay_GetPipebombDecreaseFromLoadout(int client)
-{
-	float decrease = 0.0;
-
-	for (int slot = 0; slot <= WEAPON_SLOT_LAST; slot++)
-	{
-		int weapon = GetPlayerWeaponSlot(client, slot);
-		if (!Weapons_IsValidWeaponEntity(weapon))
-			continue;
-
-		decrease += TF2CustAttr_GetFloat(weapon, ATTR_MAX_PIPEBOMBS_DECREASED_WEARER, 0.0);
-	}
-
-	return decrease;
+	if (primary != -1 && bestBonus > 0.0)
+		WeaponsAttrib_SetByName(primary, ATTR_CLIP_SIZE_BONUS, bestBonus);
+	WeaponsGameplay_ApplyPipebombDecrease(client, secondary, decrease);
+	WeaponsGameplay_ApplyStickyFizzleTime(client, secondary, fizzleTime);
 }
 
 void WeaponsGameplay_ClearPipebombWearerAttribute(int client)
@@ -393,14 +379,8 @@ void WeaponsGameplay_ClearPipebombWearerAttribute(int client)
 	g_flPipebombWearerBaseEffectiveAttribute[client] = 0.0;
 }
 
-void WeaponsGameplay_ApplyPipebombDecreaseFromLoadout(int client)
+static void WeaponsGameplay_ApplyPipebombDecrease(int client, int secondary, float decrease)
 {
-	if (!Weapons_IsClientInGame(client))
-		return;
-
-	int secondary = GetPlayerWeaponSlot(client, WEAPON_SLOT_SECONDARY);
-	float decrease = WeaponsGameplay_GetPipebombDecreaseFromLoadout(client);
-
 	if (EntRefToEntIndex(g_iPipebombWearerSecondaryRef[client]) != secondary)
 	{
 		WeaponsGameplay_ClearPipebombWearerAttribute(client);
@@ -444,30 +424,6 @@ void WeaponsGameplay_ApplyPipebombDecreaseFromLoadout(int client)
 	);
 }
 
-static float WeaponsGameplay_GetStickyFizzleTimeFromLoadout(int client)
-{
-	float fizzleTime = 0.0;
-
-	for (int slot = 0; slot <= WEAPON_SLOT_LAST; slot++)
-	{
-		int weapon = GetPlayerWeaponSlot(client, slot);
-		if (!Weapons_IsValidWeaponEntity(weapon))
-			continue;
-
-		float value = TF2CustAttr_GetFloat(
-			weapon,
-			ATTR_STICKYBOMB_FIZZLE_TIME_WEARER,
-			0.0
-		);
-		if (value > fizzleTime)
-		{
-			fizzleTime = value;
-		}
-	}
-
-	return fizzleTime;
-}
-
 void WeaponsGameplay_ClearStickyFizzleWearerAttribute(int client)
 {
 	if (!Weapons_IsValidPlayerIndex(client))
@@ -495,14 +451,8 @@ void WeaponsGameplay_ClearStickyFizzleWearerAttribute(int client)
 	g_flStickyFizzleWearerBaseAttribute[client] = 0.0;
 }
 
-void WeaponsGameplay_ApplyStickyFizzleTimeFromLoadout(int client)
+static void WeaponsGameplay_ApplyStickyFizzleTime(int client, int secondary, float fizzleTime)
 {
-	if (!Weapons_IsClientInGame(client))
-		return;
-
-	int secondary = GetPlayerWeaponSlot(client, WEAPON_SLOT_SECONDARY);
-	float fizzleTime = WeaponsGameplay_GetStickyFizzleTimeFromLoadout(client);
-
 	if (EntRefToEntIndex(g_iStickyFizzleWearerSecondaryRef[client]) != secondary)
 	{
 		WeaponsGameplay_ClearStickyFizzleWearerAttribute(client);

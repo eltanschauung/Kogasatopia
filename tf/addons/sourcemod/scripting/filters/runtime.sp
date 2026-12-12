@@ -18,30 +18,40 @@ void Filters_StopOutboxTimer()
     Filters_AbandonOutboxBatch();
 }
 
-static bool Filters_CanCheckMutedClients()
-{
-    return Filters_MuteDeafenEnabled();
-}
-
 void Filters_RefreshMuteDeafenState()
 {
-    bool canCheck = Filters_CanCheckMutedClients();
+    bool canCheck = Filters_MuteDeafenEnabled();
+    int humans[MAXPLAYERS], count;
+    bool human[MAXPLAYERS + 1];
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (!Filters_IsRealClientInGame(i)) continue;
+        humans[count++] = i;
+        human[i] = true;
+    }
     bool changed = false;
     for (int client = 1; client <= MaxClients; client++)
     {
-        bool shouldDeafen = canCheck && Filters_IsRealClientInGame(client) && MuteCheck_CountMutedClients(client) > 0;
+        bool shouldDeafen = canCheck && human[client] && MuteCheck_HasAnyMuted(client, humans, count);
         if (g_MuteDeafened[client] != shouldDeafen)
         {
             g_MuteDeafened[client] = shouldDeafen;
             changed = true;
         }
-        else if ((shouldDeafen || FiltersDeafen_IsClientDeafened(client))
-            && Filters_IsRealClientInGame(client))
-        {
-            Filters_EnsureDeafenedReceiver(client);
-        }
     }
-    if (changed) Filters_UpdateVoiceOverrides();
+    if (changed)
+    {
+        Filters_UpdateVoiceOverrides();
+        return;
+    }
+    // Other plugins can reset SDKTools overrides without changing our policy.
+    for (int i = 0; i < count; i++)
+    {
+        int receiver = humans[i];
+        if (!g_MuteDeafened[receiver] && !FiltersDeafen_IsClientDeafened(receiver)) continue;
+        for (int j = 0; j < count; j++)
+            if (i != j) Filters_EnsureVoiceBlock(receiver, humans[j]);
+    }
 }
 
 public Action Timer_RefreshMuteDeafenState(Handle timer)
@@ -85,9 +95,8 @@ public void OnLibraryRemoved(const char[] name)
         if (IsClientInGame(client)) Filters_ResetExternalStats(client);
 }
 
+#include "../include/map_population.inc"
 static int g_FiltersPreviousMapPopulation;
-static int g_FiltersLivePopulation;
-static bool g_FiltersSamplePopulation;
 static int g_FiltersMapAlertGeneration;
 static bool g_FiltersMapAlertPending;
 static char g_FiltersPendingMapName[128];
@@ -96,15 +105,9 @@ public void OnMapEnd()
 {
     // Client teardown precedes this forward on TF2. The final live frame still
     // has the real connection count; querying here can already return zero.
-    g_FiltersPreviousMapPopulation = g_FiltersLivePopulation;
-    g_FiltersSamplePopulation = false;
+    g_FiltersPreviousMapPopulation = MapPopulation_Finish();
     g_FiltersMapAlertPending = false;
     g_FiltersMapAlertGeneration++;
-}
-
-public void OnGameFrame()
-{
-    if (g_FiltersSamplePopulation) g_FiltersLivePopulation = GetClientCount(false);
 }
 
 public Action Filters_TryMapAlert(Handle timer, any generation)
@@ -119,8 +122,7 @@ public Action Filters_TryMapAlert(Handle timer, any generation)
 
 public void OnMapStart()
 {
-    g_FiltersLivePopulation = GetClientCount(false);
-    g_FiltersSamplePopulation = true;
+    MapPopulation_Start();
     Filters_StopOutboxTimer();
     Filters_StartTimers();
     g_TidyChatSuppressTeamAlertsUntil = 0.0;

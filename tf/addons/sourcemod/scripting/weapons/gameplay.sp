@@ -191,6 +191,7 @@ ConVar g_hSandmanBaseDuration;
 ConVar g_hSandmanMaxStunFlightTime;
 ConVar g_hSandmanFallbackBaseDuration;
 KeyValues g_hWeaponsGameplayConfig = null;
+StringMap g_WeaponsGameplaySections;
 bool g_bPluginEnding = false;
 MemoryPatch patch_RevertCozyCamper_FlinchNerf;
 MemoryPatch patch_AllowRandomCritOverride;

@@ -121,6 +121,15 @@ static bool MuteCheck_IsHumanInGame(int client)
         && !IsFakeClient(client);
 }
 
+// The caller supplies a snapshot of in-game humans. Avoid repeating native
+// validity checks on each listener/target pair for the once-a-second sweep.
+bool MuteCheck_HasAnyMuted(int listener, const int[] humans, int count)
+{
+    for (int i = 0; i < count; i++)
+        if (g_MuteCheckMuted[listener][humans[i]]) return true;
+    return false;
+}
+
 int MuteCheck_CountMutedClients(int listener)
 {
     if (!MuteCheck_IsHumanInGame(listener))

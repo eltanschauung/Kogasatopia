@@ -168,17 +168,27 @@ public void OnGameFrame()
     float now = GetEngineTime();
     float gap = g_LagLastFrameAt > 0.0 ? now - g_LagLastFrameAt : 0.0;
     g_LagLastFrameAt = now;
-    int previousTick = g_LastFrameTick;
-    g_LastFrameTick = GetGameTickCount();
-    int boundary = g_LagBoundary++;
-    if (now < g_RoundQuietUntil || gap * 1000.0 < CHECKLAG_SLOW_FRAME_MS || gap > 60.0) return;
+    bool slow = now >= g_RoundQuietUntil && gap * 1000.0 >= CHECKLAG_SLOW_FRAME_MS && gap <= 60.0;
+    // Only sampled mode correlates work between consecutive frame boundaries.
+    if (g_CheckLagMode == 3)
+    {
+        int previousTick = g_LastFrameTick;
+        g_LastFrameTick = GetGameTickCount();
+        int boundary = g_LagBoundary++;
+        if (!slow) return;
+        g_LagFrameStartTick[g_LagFrameCursor] = previousTick;
+        g_LagFrameBoundary[g_LagFrameCursor] = boundary;
+        g_LagFrameHost[g_LagFrameCursor] = 0;
+    }
+    else
+    {
+        if (!slow) return;
+        g_LastFrameTick = GetGameTickCount();
+    }
     int row = g_LagFrameCursor;
     g_LagFrameGap[row] = gap;
     g_LagFrameAt[row] = now;
-    g_LagFrameTick[row] = GetGameTickCount();
-    g_LagFrameStartTick[row] = previousTick;
-    g_LagFrameHost[row] = 0;
-    g_LagFrameBoundary[row] = boundary;
+    g_LagFrameTick[row] = g_LastFrameTick;
     g_LagFrameCursor = (row + 1) % CHECKLAG_FRAME_LIMIT;
     if (g_LagFrameCount < CHECKLAG_FRAME_LIMIT) g_LagFrameCount++;
 }
@@ -246,16 +256,14 @@ void CheckLag_LogFrames(int alertTick)
 
 float CheckLag_RecentFramePeak(int &tick)
 {
-    float now = GetEngineTime(), peak;
-    tick = 0;
-    for (int i = 0; i < g_LagFrameCount; i++)
-        if (now - g_LagFrameAt[i] < CHECKLAG_SCOPE_WINDOW && g_LagFrameGap[i] > peak)
-        { peak = g_LagFrameGap[i]; tick = g_LagFrameTick[i]; }
-    return peak * 1000.0;
+    int row = CheckLag_RecentFrameRow();
+    tick = row < 0 ? 0 : g_LagFrameTick[row];
+    return row < 0 ? 0.0 : g_LagFrameGap[row] * 1000.0;
 }
 
 int CheckLag_RecentMeasuredScope()
 {
+    if (g_CheckLagMode != 3) return -1;
     int best = -1;
     float now = GetEngineTime();
     for (int i = 0; i < g_LagScopeCount; i++)
@@ -266,16 +274,18 @@ int CheckLag_RecentMeasuredScope()
 
 void CheckLag_LogBasicSnapshot(int tick, float current, float maximum, bool manual)
 {
-    int frameTick;
-    float peak = CheckLag_RecentFramePeak(frameTick);
+    int row = CheckLag_RecentFrameRow();
+    int frameTick = row < 0 ? 0 : g_LagFrameTick[row];
+    float peak = row < 0 ? 0.0 : g_LagFrameGap[row] * 1000.0;
+    g_LastLagAlertAt = GetEngineTime();
+    float age = row < 0 ? -1.0 : (g_LastLagAlertAt - g_LagFrameAt[row]) * 1000.0;
     char message[384];
     FormatEx(message, sizeof(message),
-        "v=4|mode=%d|alert_tick=%d|rate=%.3f|expected=%.3f|frame_peak_ms=%.2f|frame_tick=%d|window_s=5|detailed=0|scope_sampling=%s|gap_clock=engine_time|snapshot_kind=%s",
-        g_CheckLagMode, tick, current, maximum, peak, frameTick, g_CheckLagMode == 3 ? "sampled" : "off", manual ? "manual" : "automatic");
+        "v=4|mode=%d|alert_tick=%d|rate=%.3f|expected=%.3f|frame_peak_ms=%.2f|frame_tick=%d|window_s=5|detailed=0|scope_sampling=%s|gap_clock=engine_time|snapshot_kind=%s|frame_age_ms=%.1f",
+        g_CheckLagMode, tick, current, maximum, peak, frameTick, g_CheckLagMode == 3 ? "sampled" : "off", manual ? "manual" : "automatic", age);
     PluginStats_Record(manual ? "lag_manual_snapshot" : "tickrate_drop", message);
     LogMessage("[CheckLag] %s", message);
     g_LastLagAlertTick = tick;
-    g_LastLagAlertAt = GetEngineTime();
     g_LastLagAlertRate = current;
     g_LastLagAlertFrame = peak;
     g_LastLagScopeLineCount = 0;

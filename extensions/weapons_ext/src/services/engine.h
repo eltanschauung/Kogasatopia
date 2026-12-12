@@ -53,24 +53,34 @@ inline char *Text(IPluginContext *ctx, cell_t address) {
 }
 // Cache offsets by engine-owned ServerClass, never by recycled entity index.
 // The class tables last for the server image lifetime; entity data is never cached.
-class SendOffsets {
-    std::unordered_map<ServerClass *, std::unordered_map<std::string, int>> offsets_;
+class SendProperty {
+    const char *const name_;
+    std::unordered_map<ServerClass *, int> offsets_;
+    ServerClass *lastClass_ = nullptr;
+    int lastOffset_ = -1;
 public:
-    int Get(CBaseEntity *entity, const char *name) {
+    explicit SendProperty(const char *name) : name_(name) {}
+
+    int Get(CBaseEntity *entity) {
         auto *networkable = reinterpret_cast<IServerUnknown *>(entity)->GetNetworkable();
         if (!networkable) return -1;
         auto *serverClass = networkable->GetServerClass();
-        auto &cache = offsets_[serverClass];
-        auto found = cache.find(name);
-        if (found != cache.end()) return found->second;
-        sm_sendprop_info_t info;
-        int offset = gamehelpers->FindSendPropInfo(serverClass->GetName(), name, &info)
-            ? int(info.actual_offset) : -1;
-        cache.emplace(name, offset);
-        return offset;
+        if (!serverClass) return -1;
+        if (serverClass == lastClass_) return lastOffset_;
+
+        auto found = offsets_.find(serverClass);
+        if (found == offsets_.end()) {
+            sm_sendprop_info_t info;
+            const int offset = gamehelpers->FindSendPropInfo(serverClass->GetName(), name_, &info)
+                ? int(info.actual_offset) : -1;
+            found = offsets_.emplace(serverClass, offset).first;
+        }
+        lastClass_ = serverClass;
+        lastOffset_ = found->second;
+        return lastOffset_;
     }
-    void *Member(CBaseEntity *entity, const char *name) {
-        const int offset = Get(entity, name);
+    void *Member(CBaseEntity *entity) {
+        const int offset = Get(entity);
         return offset > 0 ? static_cast<void *>(reinterpret_cast<uint8_t *>(entity) + offset) : nullptr;
     }
 };

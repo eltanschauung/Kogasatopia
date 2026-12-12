@@ -80,8 +80,16 @@ bool CanPlaySaySoundToClient(int client, const char[] group, float &emitVolume, 
 }
 
 bool PlaySaySoundToTarget(int client, const char[] path, const char[] group,
-    bool forcePlayback = false, int initiator = 0)
+    bool forcePlayback = false, int excludeA = 0, int excludeB = 0)
 {
+    if (client == 0)
+    {
+        bool played;
+        for (int i = 1; i <= TEST_CLIENTS; i++)
+            if (i != excludeA && i != excludeB && PlaySaySoundToTarget(i, path, group, forcePlayback))
+                played = true;
+        return played;
+    }
     Check(client > 0 && client <= TEST_CLIENTS, "no unfiltered global broadcast");
     Check(!forcePlayback, "personal sounds do not bypass preferences");
     float emitVolume;

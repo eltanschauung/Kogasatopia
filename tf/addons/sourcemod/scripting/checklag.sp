@@ -213,6 +213,7 @@ Action CheckLag_MonitorTickrate()
         CheckLag_LogTickrateAlert(serverTick, current, maximum);
     CheckLag_SelfReport(serverTick, serverTick - 1);
 
+    int call = g_CheckLagMode == 3 ? CheckLag_FrameMeasuredCall(CheckLag_RecentFrameRow()) : -1;
     for (int client = 1; client <= MaxClients; client++)
     {
         if (!IsClientInGame(client) || IsFakeClient(client)
@@ -228,7 +229,6 @@ Action CheckLag_MonitorTickrate()
             maximum);
         if (g_CheckLagMode == 3)
         {
-            int call = CheckLag_FrameMeasuredCall(CheckLag_RecentFrameRow());
             if (call >= 0)
                 CPrintToChat(client,"{gold}[CheckLag]{default} Sampled interval on stalled frame: %s ({salmon}%.2f ms{default}, inclusive). {gold}!lagdetails{default} for context.",
                     g_LagScopeNames[g_LagSlowScope[call]], g_LagSlowDuration[call]);

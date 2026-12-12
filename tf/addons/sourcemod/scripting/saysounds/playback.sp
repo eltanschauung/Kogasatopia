@@ -518,36 +518,31 @@ bool GetCommandSoundDataForClientEx(int client, const char[] commandNames, char[
     return true;
 }
 
-static bool CanClientHearSaySoundGroup(int client, const char[] groupName)
+// Resolve once per delivery, never cache a listener's changing preferences.
+static bool ResolvePlaybackGroup(const char[] groupName, char[] resolved, int size, bool forcePlayback)
 {
-    return !IsClientGroupDisabled(client, groupName);
+    if (forcePlayback || (g_hForce != null && g_hForce.BoolValue)) return true;
+    if (!ResolveKnownGroupName(groupName, resolved, size))
+    {
+        resolved[0] = '\0';
+        return false;
+    }
+    int forced;
+    return gForcedSoundGroups != null && gForcedSoundGroups.GetValue(resolved, forced) && forced != 0;
+}
+
+static bool CanHearResolvedGroup(int client, const char[] group, bool forced, float &volume)
+{
+    if (client <= 0 || client > MaxClients || !IsClientInGame(client)) return false;
+    volume = forced ? 1.0 : GetClientVolume(client);
+    return volume > 0.0 && (forced || !group[0] || !IsResolvedGroupDisabled(client, group));
 }
 
 bool CanPlaySaySoundToClient(int client, const char[] groupName, float &emitVolume, bool forcePlayback = false)
 {
-    if (client <= 0 || client > MaxClients || !IsClientInGame(client))
-    {
-        return false;
-    }
-
-    if (forcePlayback || (g_hForce != null && g_hForce.BoolValue) || IsGroupForced(groupName))
-    {
-        emitVolume = 1.0;
-        return true;
-    }
-
-    emitVolume = GetClientVolume(client);
-    if (emitVolume <= 0.0)
-    {
-        return false;
-    }
-
-    if (!CanClientHearSaySoundGroup(client, groupName))
-    {
-        return false;
-    }
-
-    return true;
+    char group[MAX_GROUP_NAME];
+    bool forced = ResolvePlaybackGroup(groupName, group, sizeof(group), forcePlayback);
+    return CanHearResolvedGroup(client, group, forced, emitVolume);
 }
 
 static bool EmitSaySoundToClient(int client, const char[] soundPath, float emitVolume)
@@ -561,38 +556,23 @@ static bool EmitSaySoundToClient(int client, const char[] soundPath, float emitV
     return true;
 }
 
-bool PlaySaySoundToTarget(int client, const char[] soundPath, const char[] groupName, bool forcePlayback = false)
+bool PlaySaySoundToTarget(int client, const char[] soundPath, const char[] groupName, bool forcePlayback = false,
+    int excludeA = 0, int excludeB = 0)
 {
-    bool played = false;
+    char group[MAX_GROUP_NAME];
+    bool forced = ResolvePlaybackGroup(groupName, group, sizeof(group), forcePlayback);
+    float volume;
+    if (client != 0)
+        return CanHearResolvedGroup(client, group, forced, volume) && EmitSaySoundToClient(client, soundPath, volume);
 
-    if (client == 0)
+    bool played;
+    for (int i = 1; i <= MaxClients; i++)
     {
-        for (int i = 1; i <= MaxClients; i++)
-        {
-
-            float emitVolume;
-            if (!CanPlaySaySoundToClient(i, groupName, emitVolume, forcePlayback))
-            {
-                continue;
-            }
-
-            if (EmitSaySoundToClient(i, soundPath, emitVolume))
-            {
-                played = true;
-            }
-        }
-
-        return played;
+        if (i != excludeA && i != excludeB && CanHearResolvedGroup(i, group, forced, volume)
+            && EmitSaySoundToClient(i, soundPath, volume))
+            played = true;
     }
-
-
-    float emitVolume;
-    if (!CanPlaySaySoundToClient(client, groupName, emitVolume, forcePlayback))
-    {
-        return false;
-    }
-
-    return EmitSaySoundToClient(client, soundPath, emitVolume);
+    return played;
 }
 
 bool PlaySaySound(const char[] soundPath, const char[] groupName)

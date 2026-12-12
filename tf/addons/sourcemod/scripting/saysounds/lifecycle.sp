@@ -28,6 +28,7 @@ public void OnPluginStart()
     gGroupAliases = new StringMap();
     gCommandNames = new ArrayList(ByteCountToCells(MAX_COMMAND_NAME));
     gGroupNames = new ArrayList(ByteCountToCells(MAX_GROUP_NAME));
+    gGroupIndexes = new StringMap();
     gRoundStartSirenReplacements = new ArrayList(ByteCountToCells(PLATFORM_MAX_PATH));
     gRoundStartSirenGroups = new ArrayList(ByteCountToCells(MAX_GROUP_NAME));
     gReadyRoundStartSirenReplacements = new ArrayList(ByteCountToCells(PLATFORM_MAX_PATH));
@@ -153,6 +154,7 @@ public void OnPluginEnd()
     delete gCommandNames;
     gCommandNames = null;
     delete gGroupNames;
+    delete gGroupIndexes;
     gGroupNames = null;
     delete gRoundStartSirenReplacements;
     gRoundStartSirenReplacements = null;
@@ -281,6 +283,7 @@ public void OnConfigsExecuted()
 
 public void OnMapStart()
 {
+    Countdown_ResetMapReferences();
     g_bSirenFallbackPlayedThisRound = false;
     g_bHudSetupSirenTimerSeenThisMap = false;
     CancelRoundStartSirenTimers();

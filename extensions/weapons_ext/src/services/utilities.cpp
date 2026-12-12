@@ -34,7 +34,8 @@ std::bitset<129> queuedSpeed,queuedRespawn;
 std::array<cell_t,129> pendingRefs;
 std::array<float,129> pendingRespawn;
 bool frameHook;
-SendOffsets offsets;
+SendProperty wearableOuter("m_hOuter");
+SendProperty ownerEntity("m_hOwnerEntity");
 weapons_ext::SharedClientCache<128> sharedClients;
 bool InCondition(CBaseEntity *entity,int condition) {
     if (condition<0 || condition>=conditionCount || condition/32>=5) return false;
@@ -117,11 +118,11 @@ cell_t Switch(IPluginContext *ctx,const cell_t *p) {
 cell_t Equip(IPluginContext *ctx,const cell_t *p) {
     auto *entity=Entity(ctx,p[1],true); auto *wearable=Wearable(ctx,p[2]);
     if(!entity || !wearable) return 0;
-    int outerOffset=offsets.Get(wearable,"m_hOuter");
+    int outerOffset=wearableOuter.Get(wearable);
     if(outerOffset<0 || HandleIndex(Field<uint32_t>(wearable,outerOffset))!=Index(wearable))
         return ctx->ThrowNativeError("Wearable must be spawned before equipping");
     Virtual<void,CBaseEntity *>(entity,equipSlot,wearable);
-    int ownerOffset=offsets.Get(wearable,"m_hOwnerEntity");
+    int ownerOffset=ownerEntity.Get(wearable);
     if(ownerOffset<0 || HandleIndex(Field<uint32_t>(wearable,ownerOffset))!=Index(entity))
         return ctx->ThrowNativeError("Wearable equip failed; check gamedata");
     return 0;

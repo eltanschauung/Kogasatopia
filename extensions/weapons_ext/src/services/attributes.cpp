@@ -9,7 +9,8 @@
 namespace weapons_services {
 namespace {
 IGameConfig *config;
-SendOffsets offsets;
+SendProperty attributeList("m_AttributeList");
+SendProperty itemView("m_Item");
 void *(*schema)();
 void *(*itemDefinition)(void *, int);
 void *(*socData)(void *);
@@ -68,7 +69,7 @@ void *Definition(const char *name) {
 void *List(IPluginContext *ctx, cell_t ref, bool required = true) {
     auto *entity = Entity(ctx, ref);
     if (!entity) return nullptr;
-    void *list = offsets.Member(entity, "m_AttributeList");
+    void *list = attributeList.Member(entity);
     if (!list && required) ctx->ThrowNativeError("Entity %d has no attribute list", ref);
     return list;
 }
@@ -92,7 +93,7 @@ void Cleanup() {
     if (!managed.empty()) for (int index = 0; index < 2048; ++index) {
         auto *entity = gamehelpers->ReferenceToEntity(index);
         if (!entity) continue;
-        void *list = offsets.Member(entity, "m_AttributeList");
+        void *list = attributeList.Member(entity);
         if (!list) continue;
         const int count = Field<int>(list, 0x10);
         if (count < 0 || count > 65536) continue;
@@ -197,7 +198,7 @@ cell_t HookInt(IPluginContext *ctx, const cell_t *p) {
 }
 cell_t HookString(IPluginContext *ctx, const cell_t *p) {
     auto *entity = Entity(ctx,p[3]); if (!entity || p[5] <= 0) return 0;
-    void *list = offsets.Member(entity,"m_AttributeList"); if (!list) return ctx->ThrowNativeError("No attribute manager");
+    void *list = attributeList.Member(entity); if (!list) return ctx->ThrowNativeError("No attribute manager");
     const char *initial = Text(ctx,p[1]), *attribute = Text(ctx,p[2]);
     // AttribHookValue uses pooled string_t handles. Pool via SourceMod's engine
     // helper instead of temporarily rewriting worldspawn's targetname.
@@ -229,7 +230,7 @@ cell_t Static(IPluginContext *ctx, const cell_t *p) {
 }
 cell_t SOC(IPluginContext *ctx, const cell_t *p) {
     auto *entity = Entity(ctx,p[1]); if (!entity) return 0;
-    void *view = offsets.Member(entity,"m_Item"); if (!view) return -1;
+    void *view = itemView.Member(entity); if (!view) return -1;
     void *soc = socData(view); if (!soc) return 0;
     void *vector = Field<void *>(soc,52);
     if (vector) return CopyStatic(vector,ctx,p,p[4],8,0,4);
@@ -303,7 +304,7 @@ public:
 } module;
 }
 bool SetAttribute(CBaseEntity *entity,int definition,float value) {
-    void *list=offsets.Member(entity,"m_AttributeList"),*def=Definition(definition);
+    void *list=attributeList.Member(entity),*def=Definition(definition);
     if(!list || !def) return false;
     setRuntime(list,def,value); return true;
 }

@@ -165,7 +165,7 @@ void Filters_AssignVoiceGroup(int client)
 }
 
 // The matrix tracks Filters' policy, not the current shared SDKTools value.
-static void Filters_EnsureVoiceBlock(int receiver, int sender)
+void Filters_EnsureVoiceBlock(int receiver, int sender)
 {
     if (GetListenOverride(receiver, sender) != Listen_No)
     {
@@ -198,35 +198,28 @@ public void Filters_RestoreSenderBlocks(int serial)
     }
 }
 
-void Filters_EnsureDeafenedReceiver(int receiver)
-{
-    for (int sender = 1; sender <= MaxClients; sender++)
-    {
-        if (sender != receiver && Filters_IsRealClientInGame(sender))
-        {
-            Filters_EnsureVoiceBlock(receiver, sender);
-        }
-    }
-}
-
 void Filters_UpdateVoiceOverrides()
 {
     int filterMode = Filters_GetFilterMode();
     bool cordMode = filterMode != 0;
     bool redlistEnabled = Filters_RedlistEnabled();
     bool splitVoiceGroups = g_hFiltersAlltalk != null && g_hFiltersAlltalk.BoolValue;
-    for (int sender = 1; sender <= MaxClients; sender++)
+    int clients[MAXPLAYERS], count;
+    bool human[MAXPLAYERS + 1];
+    for (int i = 1; i <= MaxClients; i++)
     {
-        if (!IsClientInGame(sender))
-        {
-            continue;
-        }
-
+        if (!IsClientInGame(i)) continue;
+        clients[count++] = i;
+        human[i] = !IsFakeClient(i);
+    }
+    for (int i = 0; i < count; i++)
+    {
+        int sender = clients[i];
         bool senderBlacklisted = g_PlayerState[sender].isBlacklisted;
-        bool senderIsHuman = !IsFakeClient(sender);
-        for (int receiver = 1; receiver <= MaxClients; receiver++)
+        for (int j = 0; j < count; j++)
         {
-            if (receiver == sender || !IsClientInGame(receiver))
+            int receiver = clients[j];
+            if (receiver == sender)
             {
                 continue;
             }
@@ -246,7 +239,7 @@ void Filters_UpdateVoiceOverrides()
                 bool receiverWhitelisted = g_PlayerState[receiver].isWhitelisted;
                 if (receiverBlacklisted)
                 {
-                    shouldBlock = !senderBlacklisted && !(g_PlayerState[sender].isWhitelisted && Filters_CordModeBlacklistedCanReceiveWhitelisted());
+                    shouldBlock = !senderBlacklisted && !(g_PlayerState[sender].isWhitelisted && filterMode == 1);
                 }
                 else
                 {
@@ -258,7 +251,7 @@ void Filters_UpdateVoiceOverrides()
 
             // This is an additional restriction, not an override of mutes or
             // quarantine rules. Block pending post-admin assignments as well.
-            if (splitVoiceGroups && senderIsHuman && !IsFakeClient(receiver)
+            if (splitVoiceGroups && human[sender] && human[receiver]
                 && (g_iVoiceGroup[receiver] == 0
                     || g_iVoiceGroup[receiver] != g_iVoiceGroup[sender]))
             {

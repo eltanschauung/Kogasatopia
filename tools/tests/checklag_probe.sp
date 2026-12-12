@@ -94,7 +94,7 @@ public Action Command_Probe(int client, int args) {
     g_CheckLagModeConVar.GetDefault(defaultMode, sizeof(defaultMode));
     Check(StrEqual(defaultMode, "1"), "mode defaults to alerts only");
     g_CheckLagModeConVar.SetInt(3);
-    testTick = 112;
+    testTick = 115; // Block 7 samples phase 3.
     Check(g_CheckLagMode == 3 && Native_CheckLagIsProfilingEnabled(null, 0),
         "level three advertises sampled profiling");
     testTick++;

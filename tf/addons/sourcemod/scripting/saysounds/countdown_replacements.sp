@@ -15,17 +15,22 @@ static const char gStockControlPointEnabledSounds[][] =
 };
 static const int gCountdownSeconds[] = { 5, 4, 3, 2, 1 };
 
-// Cache discovery only for a single monitor invocation. Timer state, deadlines,
-// HUD selection and waiting-for-players state remain fresh between invocations.
-// This avoids duplicating entity-list scans without reducing countdown frequency.
+// Only stable singleton identities survive a monitor pass. Always re-read HUD
+// selection, timer state, deadlines and waiting-for-players state.
 bool g_CountdownMonitorActive;
 Handle g_CountdownExecutingTimer;
-bool g_CountdownObjectiveResolved, g_CountdownHudResolved, g_CountdownRulesResolved;
+bool g_CountdownHudResolved;
 int g_CountdownObjectiveRef = INVALID_ENT_REFERENCE;
 int g_CountdownHudRef = INVALID_ENT_REFERENCE;
 int g_CountdownRulesRef = INVALID_ENT_REFERENCE;
 int g_ControlPointCountdownOwnerRef = INVALID_ENT_REFERENCE;
 int g_ControlPointCountdownGeneration;
+
+void Countdown_ResetMapReferences()
+{
+    g_CountdownObjectiveRef = INVALID_ENT_REFERENCE;
+    g_CountdownRulesRef = INVALID_ENT_REFERENCE;
+}
 
 int GetStockCountdownSoundIndex(const char[] sample)
 {
@@ -52,9 +57,7 @@ public Action Timer_MonitorCountdowns(Handle timer)
     if (g_CountdownMonitorActive) return Plugin_Continue;
     g_CountdownMonitorActive = true;
     g_CountdownExecutingTimer = timer;
-    g_CountdownObjectiveResolved = false;
     g_CountdownHudResolved = false;
-    g_CountdownRulesResolved = false;
 
     MonitorRoundStartSirenTransition();
     if (timer == g_hCountdownMonitorTimer) MonitorSetupCountdown();
@@ -66,17 +69,18 @@ public Action Timer_MonitorCountdowns(Handle timer)
     return timer == g_hCountdownMonitorTimer ? Plugin_Continue : Plugin_Stop;
 }
 
+static int Countdown_FindSingleton(const char[] classname, int &reference)
+{
+    int entity = EntRefToEntIndex(reference);
+    if (entity > MaxClients) return entity;
+    entity = FindEntityByClassname(-1, classname);
+    reference = entity > MaxClients ? EntIndexToEntRef(entity) : INVALID_ENT_REFERENCE;
+    return entity;
+}
+
 static int Countdown_FindObjectiveResource()
 {
-    if (g_CountdownMonitorActive && g_CountdownObjectiveResolved)
-        return EntRefToEntIndex(g_CountdownObjectiveRef);
-    int entity = FindEntityByClassname(-1, "tf_objective_resource");
-    if (g_CountdownMonitorActive)
-    {
-        g_CountdownObjectiveResolved = true;
-        g_CountdownObjectiveRef = entity > MaxClients ? EntIndexToEntRef(entity) : INVALID_ENT_REFERENCE;
-    }
-    return entity;
+    return Countdown_FindSingleton("tf_objective_resource", g_CountdownObjectiveRef);
 }
 
 static void MonitorControlPointUnlockCountdowns()
@@ -584,17 +588,7 @@ static bool GetCountdownTimerBool(int timerEntity, const char[] property)
 
 static bool IsWaitingForPlayers()
 {
-    int rules;
-    if (g_CountdownMonitorActive && g_CountdownRulesResolved) rules = EntRefToEntIndex(g_CountdownRulesRef);
-    else
-    {
-        rules = FindEntityByClassname(-1, "tf_gamerules");
-        if (g_CountdownMonitorActive)
-        {
-            g_CountdownRulesResolved = true;
-            g_CountdownRulesRef = rules > MaxClients ? EntIndexToEntRef(rules) : INVALID_ENT_REFERENCE;
-        }
-    }
+    int rules = Countdown_FindSingleton("tf_gamerules", g_CountdownRulesRef);
     return rules > MaxClients && IsValidEntity(rules) && GameRules_GetProp("m_bInWaitingForPlayers", 1) != 0;
 }
 

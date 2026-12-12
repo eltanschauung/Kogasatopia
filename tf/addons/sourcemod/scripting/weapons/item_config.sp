@@ -321,6 +321,7 @@ static bool ComputeEquipSlotPosition(KeyValues kv, int itemdef,
 int EquipCustomItem(int client, const CustomItemDefinition item) {
 	int profile = KogasaPerfBegin();
 	int entity = WeaponsProfiled_EquipCustomItem(client, item);
+	if (profile < 0) return entity;
 	char scope[72];
 	FormatEx(scope, sizeof(scope), "EquipCustomItem/%s", item.uid);
 	char detail[32];

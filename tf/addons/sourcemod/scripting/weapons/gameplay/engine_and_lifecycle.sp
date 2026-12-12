@@ -200,12 +200,8 @@ bool WeaponsGameplay_CanHeadshotNow(int weapon)
 
 void WeaponsGameplay_DeleteConfigs()
 {
-	if (g_hWeaponsGameplayConfig != null)
-	{
-		delete g_hWeaponsGameplayConfig;
-		g_hWeaponsGameplayConfig = null;
-	}
-
+	delete g_WeaponsGameplaySections;
+	delete g_hWeaponsGameplayConfig;
 }
 
 // Addplayerhealth was made by chdata, I'm not able to find it online anymore so I'll rehost it in this repo
@@ -304,7 +300,6 @@ void WeaponsGameplay_OnPluginStart(GameData conf) {
 
 		HookEvent("player_death", Event_PlayerDeath, EventHookMode_Pre);
 		HookEvent("player_hurt", Event_PlayerHurt_DoubleDonk, EventHookMode_Post);
-		HookEvent("post_inventory_application", Event_Resupply, EventHookMode_Post);
 		HookEvent("player_spawn", OnPlayerSpawn);
 		HookEvent("player_changeclass", Event_PlayerChangeClass, EventHookMode_Post);
 		HookEvent("player_team", Event_PlayerTeam, EventHookMode_Post);
@@ -476,6 +471,7 @@ void WeaponsGameplay_OnMapEnd()
 	FullPelletIgnite_ClearAll();
 	for (int client = 1; client <= MaxClients; client++)
 	{
+		WeaponsGameplay_ResetWearerRefresh(client);
 		WeaponsGameplay_ClearPipebombWearerAttribute(client);
 		WeaponsGameplay_ClearStickyFizzleWearerAttribute(client);
 		HuntingRevolver_ResetClient(client);
@@ -526,6 +522,7 @@ void WeaponsGameplay_OnClientPutInServer(int client)
 // Potentially important for memory safety
 void WeaponsGameplay_OnClientDisconnect(int client)
 {
+	WeaponsGameplay_ResetWearerRefresh(client);
 	ResetClientArrays(client);
 }
 
@@ -579,8 +576,7 @@ public void OnEntityDestroyed(int entity)
 		g_flProjectileSpawnTime[entity] = 0.0;
 		g_bProjectileSandmanPreJI[entity] = false;
 		g_bShortCircuitAttackHooks[entity] = false;
-		g_bPlasmaHooked[entity] = false;
-		g_bPlasmaOwnsAttackLock[entity] = false;
+		if (g_PlasmaPosition[entity]) Plasma_Untrack(entity);
 	}
 	KogasaPerfEnd(profile, "EntityHooks/destroy");
 }
@@ -594,31 +590,18 @@ public void OnGameFrame()
 
 void WeaponsProfiled_OnGameFrame()
 {
-	if (!WeaponsGameplay_IsEnabled())
-	{
-		Plasma_ClearAll();
-		return;
-	}
-
+	if (!WeaponsGameplay_IsEnabled()) return;
 	Plasma_OnFrame();
-	static int frame;
 
-	frame++;
-
-	// run every frame
-	if (frame % 1 == 0)
+	for (int client = 1; client <= MaxClients; client++)
 	{
-		for (int client = 1; client <= MaxClients; client++)
-		{
-			if (IsClientInGame(client)) Harvester_SyncCritBoost(client);
-			if (IsClientInGame(client) && IsPlayerAlive(client))
-			{
-				VitaSaw_CacheCharge(client);
+		if (!IsClientInGame(client)) continue;
+		if (tf2_players[client].harvesterRevengeReady || tf2_players[client].harvesterCritBoostApplied)
+			Harvester_SyncCritBoost(client);
+		if (!IsPlayerAlive(client)) continue;
 
-				if (TF2_IsPlayerInCondition(client, TFCond_Bonked)) {
-					tf2_players[client].bonkFrame = GetGameTickCount();
-				}
-			}
-		}
+		VitaSaw_CacheLiveCharge(client);
+		if (TF2_IsPlayerInCondition(client, TFCond_Bonked))
+			tf2_players[client].bonkFrame = GetGameTickCount();
 	}
 }

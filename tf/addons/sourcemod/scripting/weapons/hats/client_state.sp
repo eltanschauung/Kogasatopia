@@ -42,13 +42,8 @@ int CustomHats_OnGiveNamedItemPost(int client)
 	return 0;
 }
 
-public void CustomHats_EventPostInventory(Event event, const char[] name, bool dontBroadcast)
+void CustomHats_OnInventoryApplied(int client)
 {
-	int client = GetClientOfUserId(event.GetInt("userid"));
-	if (!Client_IsInGame(client))
-	{
-		return;
-	}
 	if (!g_bHatStateLoaded[client] && AreClientCookiesCached(client))
 	{
 		LoadHatStateCookie(client);

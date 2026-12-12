@@ -281,10 +281,10 @@ Action WeaponsProfiled_OnPlayerRunCmd(
 
 public void HuntingRevolver_OnPostThinkPost(int client)
 {
-	if (!WeaponsGameplay_IsEnabled()
+	if (!tf2_players[client].huntingRevolverZoomed
+		|| !WeaponsGameplay_IsEnabled()
 		|| !Weapons_IsClientInGame(client)
 		|| !IsPlayerAlive(client)
-		|| !tf2_players[client].huntingRevolverZoomed
 		|| GetEntProp(client, Prop_Send, "m_bJumping") == 0)
 	{
 		return;
