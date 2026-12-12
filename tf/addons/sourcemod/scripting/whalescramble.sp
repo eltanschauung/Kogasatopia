@@ -212,13 +212,6 @@ public Plugin myinfo =
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int errMax)
 {
     g_bDgmPreserveInitialMapSettings = late;
-    if (FindPluginByFile("afkmanager.smx") != null
-        || FindPluginByFile("spec-when-full.smx") != null
-        || FindPluginByFile("nerfhalloweengimmicks.smx") != null)
-    {
-        strcopy(error, errMax, "Unload retired afkmanager/spec-when-full/nerfhalloweengimmicks before loading WhaleScramble.");
-        return APLRes_Failure;
-    }
     DGM_RegisterPluginApi();
     WhaleBalance_RegisterPluginApi();
     ClassLimits_RegisterOptionalNatives();

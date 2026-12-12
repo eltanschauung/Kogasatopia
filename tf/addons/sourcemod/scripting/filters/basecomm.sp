@@ -2,12 +2,8 @@
  * Embedded SourceMod BaseComm provider.
  *
  * The command/menu/native implementation remains split into the upstream
- * BaseComm source modules below, but compiles into filters.smx.  This file owns
- * lifecycle integration and the one-time standalone-plugin migration.
+ * BaseComm source modules below, but compiles into filters.smx.
  */
-
-#define FILTERS_BASECOMM_FILE "basecomm.smx"
-#define FILTERS_BASECOMM_KOG_FILE "basecomm_kog.smx"
 
 enum struct BaseCommPlayerState
 {
@@ -22,101 +18,10 @@ ConVar g_Cvar_Deadtalk = null;
 ConVar g_Cvar_Alltalk = null;
 bool g_Hooked = false;
 TopMenu hTopMenu = null;
-bool g_BaseCommMigrationScheduled = false;
 
 #include "filters/basecomm/gag.sp"
 #include "filters/basecomm/natives.sp"
 #include "filters/basecomm/forwards.sp"
-
-static bool FiltersBaseComm_MoveStandaloneFile(
-    const char[] pluginFile,
-    char[] error,
-    int errorLength)
-{
-    char enabledPath[PLATFORM_MAX_PATH];
-    char disabledPath[PLATFORM_MAX_PATH];
-    BuildPath(Path_SM, enabledPath, sizeof(enabledPath), "plugins/%s", pluginFile);
-    if (!FileExists(enabledPath))
-    {
-        return true;
-    }
-
-    BuildPath(Path_SM, disabledPath, sizeof(disabledPath), "plugins/disabled/%s", pluginFile);
-    if (FileExists(disabledPath))
-    {
-        BuildPath(
-            Path_SM,
-            disabledPath,
-            sizeof(disabledPath),
-            "plugins/disabled/merged-%d-%08x-%s",
-            GetTime(),
-            GetURandomInt(),
-            pluginFile);
-    }
-
-    if (!RenameFile(disabledPath, enabledPath))
-    {
-        Format(error, errorLength, "Could not move %s into plugins/disabled", pluginFile);
-        return false;
-    }
-
-    LogMessage("[Filters] Disabled standalone BaseComm binary %s.", pluginFile);
-    return true;
-}
-
-bool FiltersBaseComm_PrepareMergedProvider(Handle self, char[] error, int errorLength)
-{
-    static const char standaloneFiles[][] =
-    {
-        FILTERS_BASECOMM_FILE,
-        FILTERS_BASECOMM_KOG_FILE
-    };
-
-    bool loaded[sizeof(standaloneFiles)];
-    bool foundLoadedProvider = false;
-    g_BaseCommMigrationScheduled = false;
-
-    for (int i = 0; i < sizeof(standaloneFiles); i++)
-    {
-        Handle plugin = FindPluginByFile(standaloneFiles[i]);
-        loaded[i] = plugin != INVALID_HANDLE && plugin != self;
-        foundLoadedProvider = foundLoadedProvider || loaded[i];
-
-        if (!FiltersBaseComm_MoveStandaloneFile(standaloneFiles[i], error, errorLength))
-        {
-            return false;
-        }
-    }
-
-    if (!foundLoadedProvider)
-    {
-        return true;
-    }
-
-    for (int i = 0; i < sizeof(standaloneFiles); i++)
-    {
-        if (loaded[i])
-        {
-            ServerCommand("sm plugins unload \"%s\"", standaloneFiles[i]);
-        }
-    }
-
-    char selfFile[PLATFORM_MAX_PATH];
-    GetPluginFilename(self, selfFile, sizeof(selfFile));
-    ServerCommand("sm plugins load \"%s\"", selfFile);
-    g_BaseCommMigrationScheduled = true;
-
-    Format(
-        error,
-        errorLength,
-        "Standalone BaseComm is being disabled; filters.smx will reload as its replacement");
-    return false;
-}
-
-bool FiltersBaseComm_MigrationScheduled()
-{
-    return g_BaseCommMigrationScheduled;
-}
 
 void FiltersBaseComm_RegisterNatives()
 {

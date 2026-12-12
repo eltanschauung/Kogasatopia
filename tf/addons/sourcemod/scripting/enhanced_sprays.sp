@@ -37,21 +37,7 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int maxlen)
 void RejectLegacyOwners() {
     if (LibraryExists("instant_sprays") || LibraryExists("latedl"))
         SetFailState("Legacy spray extensions still own hooks; cold-restart after retirement.");
-    // Refuse conflicting hook ownership; never unload a plugin on the admin's behalf.
     char filename[PLATFORM_MAX_PATH];
-    Handle iterator = GetPluginIterator();
-    bool conflict;
-    while (MorePlugins(iterator)) {
-        Handle plugin = ReadPlugin(iterator);
-        GetPluginFilename(plugin, filename, sizeof(filename));
-        if (StrEqual(filename, "instant_sprays.smx") || StrEqual(filename, "resizablesprays.smx")
-            || StrEqual(filename, "spraytrace.smx")) {
-            conflict = true;
-            break;
-        }
-    }
-    delete iterator;
-    if (conflict)SetFailState("Retire %s before activating enhanced_sprays; see rollout README.", filename);
     static const char oldExtensions[][] = {
         "instant_sprays.ext", "instant_sprays.ext.2.tf2", "latedl.ext", "latedl.ext.2.tf2"
     };
