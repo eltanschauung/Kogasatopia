@@ -9,6 +9,7 @@ void LoadSaySoundConfig()
     gGroupAliases.Clear();
     gCommandNames.Clear();
     gGroupNames.Clear();
+    gGroupIndexes.Clear();
     gRoundStartSirenReplacements.Clear();
     gRoundStartSirenGroups.Clear();
     gReadyRoundStartSirenReplacements.Clear();
@@ -667,22 +668,8 @@ static void ParseSoundConfigEntry(const char[] value, char[] soundPath, int soun
 
 static int FindGroupIndex(const char[] groupName)
 {
-    if (gGroupNames == null)
-    {
-        return -1;
-    }
-
-    char current[MAX_GROUP_NAME];
-    for (int i = 0; i < gGroupNames.Length; i++)
-    {
-        gGroupNames.GetString(i, current, sizeof(current));
-        if (StrEqual(current, groupName))
-        {
-            return i;
-        }
-    }
-
-    return -1;
+    int index;
+    return gGroupIndexes != null && gGroupIndexes.GetValue(groupName, index) ? index : -1;
 }
 
 static void EnsureGroupRegistered(const char[] groupName)
@@ -707,7 +694,8 @@ static void EnsureGroupRegistered(const char[] groupName)
         return;
     }
 
-    gGroupNames.PushString(normalized);
+    // Preserve insertion order for menus and cookies; index playback lookups.
+    gGroupIndexes.SetValue(normalized, gGroupNames.PushString(normalized));
 }
 
 bool IsKnownGroup(const char[] groupName)
@@ -876,23 +864,6 @@ void RefreshForcedSoundGroups()
     }
 }
 
-bool IsGroupForced(const char[] groupName)
-{
-    if (gForcedSoundGroups == null || !groupName[0])
-    {
-        return false;
-    }
-
-    char normalized[MAX_GROUP_NAME];
-    if (!ResolveKnownGroupName(groupName, normalized, sizeof(normalized)))
-    {
-        return false;
-    }
-
-    int forced = 0;
-    return gForcedSoundGroups.GetValue(normalized, forced) && forced != 0;
-}
-
 bool CanUseAPIOnlySaySoundGroup(const char[] groupName, bool bypassAPIOnly = false)
 {
     return bypassAPIOnly || !IsGroupAPIOnly(groupName);
@@ -1050,8 +1021,11 @@ bool IsClientGroupDisabled(int client, const char[] groupName)
         return false;
     }
 
-    EnsureClientGroupPreferenceMap(client);
+    return IsResolvedGroupDisabled(client, normalizedGroup);
+}
 
+bool IsResolvedGroupDisabled(int client, const char[] normalizedGroup)
+{
     int disabled = 0;
     return g_hClientDisabledGroups[client] != null
         && g_hClientDisabledGroups[client].GetValue(normalizedGroup, disabled)

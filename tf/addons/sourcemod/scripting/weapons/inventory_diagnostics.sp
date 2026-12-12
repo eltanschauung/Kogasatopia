@@ -2,6 +2,8 @@
 // Never alter parameters, return values, attributes, or item eligibility.
 DynamicDetour g_WeaponsItemDiagnosticDetour;
 ConVar g_WeaponsInventoryDiagnostics;
+static ConVar s_CheckLagMode;
+static bool s_DiagnosticsRefreshPending;
 int g_WeaponsItemDiagnosticProfiles[16], g_WeaponsItemDiagnosticDepth;
 
 #include "inventory_stages.sp"
@@ -9,7 +11,44 @@ int g_WeaponsItemDiagnosticProfiles[16], g_WeaponsItemDiagnosticDepth;
 void WeaponsInventoryDiagnostics_Init()
 {
     g_WeaponsInventoryDiagnostics = CreateConVar("sm_weapons_inventory_diagnostics", "1",
-        "Measure complete inventory item creation for CheckLag; read-only diagnostics.", _, true, 0.0, true, 1.0);
+        "Measure complete inventory item creation in CheckLag mode 3.", _, true, 0.0, true, 1.0);
+    KogasaPerfSetActive(false);
+    g_WeaponsInventoryDiagnostics.AddChangeHook(WeaponsInventoryDiagnostics_Changed);
+}
+
+void WeaponsInventoryDiagnostics_BindCheckLag(bool available)
+{
+    if (s_CheckLagMode != null)
+        s_CheckLagMode.RemoveChangeHook(WeaponsInventoryDiagnostics_Changed);
+    s_CheckLagMode = available ? FindConVar("sm_checklag_mode") : null;
+    if (s_CheckLagMode != null)
+        s_CheckLagMode.AddChangeHook(WeaponsInventoryDiagnostics_Changed);
+    WeaponsInventoryDiagnostics_Update();
+}
+
+public void WeaponsInventoryDiagnostics_Changed(ConVar convar, const char[] oldValue, const char[] newValue)
+{
+    WeaponsInventoryDiagnostics_Update();
+}
+
+static void WeaponsInventoryDiagnostics_Update()
+{
+    KogasaPerfSetActive(s_CheckLagMode != null && s_CheckLagMode.IntValue == 3);
+    // Do not attach or detach while an inventory callback is on the stack.
+    if (s_DiagnosticsRefreshPending) return;
+    s_DiagnosticsRefreshPending = true;
+    RequestFrame(WeaponsInventoryDiagnostics_Refresh);
+}
+
+public void WeaponsInventoryDiagnostics_Refresh(any unused)
+{
+    s_DiagnosticsRefreshPending = false;
+    if (s_CheckLagMode == null || s_CheckLagMode.IntValue != 3 || !g_WeaponsInventoryDiagnostics.BoolValue)
+    {
+        if (g_WeaponsItemDiagnosticDetour != null) WeaponsInventoryDiagnostics_Shutdown();
+        return;
+    }
+    if (g_WeaponsItemDiagnosticDetour != null) return;
     GameData data = new GameData("weapons.games");
     if (data != null)
     {

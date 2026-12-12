@@ -141,9 +141,11 @@ public void OnPluginStart()
     revisionFiles.PushString("!particles/map_native.pcf");
     revisionFiles.PushString("particles/ba_tsurugi_blood.pcf");
     revisionFiles.PushString("!particles/procuration_v4.pcf");
-    Require(CustomHats_ReserveParticleRevisions(revisionFiles), "reserve revisions");
+    StringMap bundles = new StringMap();
+    Require(CustomHats_ReserveParticleRevisions(revisionFiles, bundles), "reserve revisions");
     Require(revisionFiles.Length == 33, "32 slots plus native PCF, legacy entries retired");
-    Require(!CustomHats_ReserveParticleRevisions(revisionFiles), "idempotent revision reservation");
+    Require(!CustomHats_ReserveParticleRevisions(revisionFiles, bundles), "idempotent revision reservation");
+    delete bundles;
     delete revisionFiles;
     CustomHats_PrecacheParticles();
     int downloads = FindStringTable("downloadables");
@@ -192,7 +194,12 @@ public void OnPluginStart()
     }
     Require(g_HatClassVariants[1][1].particleReady && g_HatClassVariants[1][1].particleInModel,
         "unchanged Tsurugi embedded particle");
-    Require(!CustomHats_PCFHasEffect(g_Hats[0].particleFile, "procuration_v4"), "wrong effect rejected");
+    StringMap effects = new StringMap();
+    CustomHats_IndexParticleFile(g_Hats[0].particleFile, effects);
+    Require(CustomHats_PCFHasEffect(effects, g_Hats[0].particleFile, g_HatClassVariants[0][1].particleEffect), "class effect indexed");
+    Require(!CustomHats_PCFHasEffect(effects, "particles/not_registered.pcf", g_HatClassVariants[0][1].particleEffect), "wrong bundle rejected");
+    Require(!CustomHats_PCFHasEffect(effects, g_Hats[0].particleFile, "procuration_v4"), "wrong effect rejected");
+    delete effects;
     LogMessage("PASS: class model/body/effect overrides, inheritance, all 9 effects/attachments, Tsurugi compatibility.");
 
     int owner;

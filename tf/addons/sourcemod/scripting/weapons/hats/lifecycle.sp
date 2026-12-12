@@ -11,7 +11,6 @@ void CustomHats_OnPluginStart()
 {
 	CustomHats_InitParticles();
 	HookEvent("player_death", CustomHats_EventParticleDeath, EventHookMode_Post);
-	HookEvent("post_inventory_application", CustomHats_EventPostInventory, EventHookMode_Post);
 	RegConsoleCmd("sm_hats", Command_Hats, "Open the custom hats menu");
 	RegConsoleCmd("sm_hat", Command_Hats, "Open the custom hats menu");
 	RegConsoleCmd("sm_wear", Command_Hats, "Open the custom hats menu");

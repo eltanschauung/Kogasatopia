@@ -30,7 +30,14 @@ KeyValues g_AttributeCacheValue[WEAPONS_ATTRIBUTE_CACHE_SIZE];
 int g_AttributeCacheCurrentEpoch = 1;
 int g_AttributeCacheHits,g_AttributeCacheMisses;
 
-void WeaponsCustomAttributes_RegisterNatives() {
+// Attribute lists are sendprops on networked entities. Index possible owners,
+// not tokens: dropped items may inherit a token without a provider write.
+int g_AttributeCarriers[WEAPONS_ATTRIBUTE_CACHE_SIZE];
+int g_AttributeMapGeneration;
+bool g_SeedAttributeCarriers;
+
+void WeaponsCustomAttributes_RegisterNatives(bool late) {
+	g_SeedAttributeCarriers = late;
 	RegPluginLibrary("tf2custattr");
 
 	CreateNative("TF2CustAttr_GetAttributeKeyValues", WeaponsCustomAttributes_NativeGetKeyValues);
@@ -81,10 +88,22 @@ void WeaponsCustomAttributes_OnPluginEnd() {
  */
 void WeaponsCustomAttributes_OnMapStart() {
 	g_AttributeCacheHits=0;g_AttributeCacheMisses=0;
+	if (g_SeedAttributeCarriers) {
+		// A late load missed creation forwards for existing entities.
+		int entity = -1;
+		while ((entity = FindEntityByClassname(entity, "*")) != -1) {
+			if (entity > MaxClients && entity < sizeof(g_AttributeCarriers)
+					&& HasEntProp(entity, Prop_Send, "m_AttributeList"))
+				g_AttributeCarriers[entity] = EntIndexToEntRef(entity);
+		}
+		g_SeedAttributeCarriers = false;
+	}
 	CreateTimer(60.0, WeaponsCustomAttributes_GarbageCollect, .flags = TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
 }
 
 void WeaponsCustomAttributes_OnMapEnd() {
+	g_AttributeMapGeneration++;
+	for (int i = 0; i < sizeof(g_AttributeCarriers); i++) g_AttributeCarriers[i] = 0;
 	WeaponsCustomAttributes_Erase();
 	g_WeaponsCustomAttributeNextToken = 1;
 }
@@ -93,6 +112,8 @@ void WeaponsCustomAttributes_OnEntityCreated(int entity) {
 	if (entity > 0 && entity < WEAPONS_ATTRIBUTE_CACHE_SIZE)
 		g_AttributeCacheEpoch[entity] = 0;
 	if (HasEntProp(entity, Prop_Send, "m_AttributeList")) {
+		if (entity > MaxClients && entity < sizeof(g_AttributeCarriers))
+			g_AttributeCarriers[entity] = EntIndexToEntRef(entity);
 		SDKHook(entity, SDKHook_SpawnPost, WeaponsCustomAttributes_OnItemSpawnPost);
 	}
 }
@@ -130,35 +151,40 @@ public void WeaponsCustomAttributes_OnItemSpawnPost(int entity) {
  */
 public Action WeaponsCustomAttributes_GarbageCollect(Handle timer)
 {
-	int profile=KogasaPerfBegin();
-	Action result=WeaponsProfiled_WeaponsCustomAttributes_GarbageCollect();
-	KogasaPerfEnd(profile,"WeaponsCustomAttributes_GarbageCollect");
-	return result;
+	// Keep the atomic mark/sweep off the synchronized timer and stats-flush frames.
+	RequestFrame(WeaponsCustomAttributes_DeferCollection, g_AttributeMapGeneration);
+	return Plugin_Continue;
 }
 
-Action WeaponsProfiled_WeaponsCustomAttributes_GarbageCollect()
+public void WeaponsCustomAttributes_DeferCollection(int generation)
 {
+	if (generation == g_AttributeMapGeneration)
+		RequestFrame(WeaponsCustomAttributes_CollectFrame, generation);
+}
+
+public void WeaponsCustomAttributes_CollectFrame(int generation)
+{
+	if (generation != g_AttributeMapGeneration || !g_WeaponsCustomAttributeKVs.Size) return;
+	int profile = KogasaPerfBegin();
 	g_AttributeCacheCurrentEpoch++;
 	StringMapSnapshot attributeTokens = g_WeaponsCustomAttributeKVs.Snapshot();
-	if (!attributeTokens.Length) {
-		delete attributeTokens;
-		return Plugin_Continue;
-	}
-
 	StringMap referencedTokens = new StringMap();
-	int entity = -1;
-	while ((entity = FindEntityByClassname(entity, "*")) != -1) {
-		if (!HasEntProp(entity, Prop_Send, "m_AttributeList")) {
-			continue;
+	for (int entity = 1; entity < sizeof(g_AttributeCarriers); entity++) {
+		if (entity <= MaxClients) {
+			if (!IsClientInGame(entity) || !HasEntProp(entity, Prop_Send, "m_AttributeList")) continue;
+		} else {
+			if (!g_AttributeCarriers[entity]) continue;
+			if (EntRefToEntIndex(g_AttributeCarriers[entity]) != entity) {
+				g_AttributeCarriers[entity] = 0;
+				continue;
+			}
 		}
 
 		int token = WeaponsCustomAttributes_GetToken(entity);
 		if (token > 0) {
 			char tokenKey[16];
 			IntToString(token, tokenKey, sizeof(tokenKey));
-			if (g_WeaponsCustomAttributeKVs.ContainsKey(tokenKey)) {
-				referencedTokens.SetValue(tokenKey, true);
-			}
+			referencedTokens.SetValue(tokenKey, true);
 		}
 	}
 
@@ -177,8 +203,7 @@ Action WeaponsProfiled_WeaponsCustomAttributes_GarbageCollect()
 	}
 	delete referencedTokens;
 	delete attributeTokens;
-
-	return Plugin_Continue;
+	KogasaPerfEnd(profile, "WeaponsCustomAttributes_GarbageCollect");
 }
 
 int WeaponsCustomAttributes_GetToken(int entity) {

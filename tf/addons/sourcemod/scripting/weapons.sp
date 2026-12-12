@@ -128,7 +128,7 @@ int g_attrdef_AllowedInMedievalMode;
 
 public APLRes AskPluginLoad2(Handle self, bool late, char[] error, int maxlen)
 {
-    WeaponsCustomAttributes_RegisterNatives();
+    WeaponsCustomAttributes_RegisterNatives(late);
     CustomHats_RegisterNatives();
     MarkNativeAsOptional("Amplifier_DestroyOwnedBuildings");
     MarkNativeAsOptional("DGM_CurrentNormalizedMap");
@@ -187,7 +187,7 @@ public void OnPluginStart()
     delete gameConf;
     HookUserMessage(GetUserMessageId("PlayerLoadoutUpdated"), OnPlayerLoadoutUpdated,
         .post = OnPlayerLoadoutUpdatedPost);
-    HookEvent("post_inventory_application", WeaponsStats_OnLoadoutApplication, EventHookMode_Post);
+    HookEvent("post_inventory_application", Weapons_OnInventoryApplied, EventHookMode_Post);
     WeaponsBuildings_OnPluginStart();
     CreateVersionConVar("sm_weapons_version", "Unified weapons plugin version.");
     sm_weapons_enable_loadout = CreateConVar("sm_weapons_enable_loadout", "1", "Allows players to receive custom items they have selected.");
@@ -328,6 +328,7 @@ void Weapons_NotifyItemRuntimeStateReadyImpl(int client, int entity)
 
 public void OnAllPluginsLoaded()
 {
+    WeaponsInventoryDiagnostics_BindCheckLag(LibraryExists("checklag"));
     WeaponsWhitelist_OnAllPluginsLoaded();
     BuildLoadoutSlotMenu();
     g_attrdef_AllowedInMedievalMode = TF2Econ_TranslateAttributeNameToDefinitionIndex("allowed in medieval mode");
@@ -342,6 +343,7 @@ public void OnAllPluginsLoaded()
 
 public void OnLibraryAdded(const char[] name)
 {
+    if (StrEqual(name, "checklag")) WeaponsInventoryDiagnostics_BindCheckLag(true);
     CustomHats_OnLibraryAdded(name);
     if (StrEqual(name, "Amplifier"))
     {
@@ -359,6 +361,7 @@ public void OnLibraryRemoved(const char[] name)
 {
     if (StrEqual(name, "whitelist_policy"))
         LogMessage("Whitelist companion unloaded; retaining the last committed native policy.");
+    if (StrEqual(name, "checklag")) WeaponsInventoryDiagnostics_BindCheckLag(false);
     CustomHats_OnLibraryRemoved(name);
 }
 
@@ -429,6 +432,23 @@ public void OnClientDisconnect(int client)
 public Action OnClientSayCommand(int client, const char[] command, const char[] sArgs)
 {
     return WeaponsPaint_OnClientSayCommand(client, sArgs);
+}
+
+// Preserve the original post-hook ordering. Attachment and tool reconciliation
+// still run through their own deferred, client-scoped queues after spawn.
+public void Weapons_OnInventoryApplied(Event event, const char[] name, bool dontBroadcast)
+{
+    int userid = event.GetInt("userid");
+    int client = GetClientOfUserId(userid);
+    if (!Client_IsInGame(client)) return;
+    int profile = KogasaPerfBegin();
+    CustomHats_OnInventoryApplied(client);
+    WeaponsGameplay_OnResupply(client, userid);
+    WeaponsView_ReconcileInventory(client);
+    WeaponsStats_OnLoadoutApplication(client, userid);
+    WeaponsBuildings_RequestReconcile(client, true);
+    WeaponsModels_OnInventoryAppliedPost(client);
+    WeaponsPerf_EndClient(profile, "Inventory/post_application", client);
 }
 
 void Weapons_OnWeaponSwitchPost(int client, int weapon)

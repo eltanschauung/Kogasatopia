@@ -35,15 +35,10 @@ static bool PlayDeathEventSaySoundToClient(DeathEventSaySound sound, int client)
 
 static bool PlayDeathEventSaySoundToOthers(DeathEventSaySound sound, int victim, int attacker)
 {
-    bool played;
-    for (int client = 1; client <= MaxClients; client++)
-    {
-        // Participants never receive the shared selection on top of their own.
-        if (client == victim || client == attacker)
-            continue;
-        if (PlayDeathEventSaySoundToClient(sound, client))
-            played = true;
-    }
+    if (!sound.available) return false;
+    // Participants never receive the shared selection on top of their own.
+    bool played = PlaySaySoundToTarget(0, sound.path, sound.groupName, false, victim, attacker);
+    sound.played = sound.played || played;
     sound.publicPlayback = sound.publicPlayback || played;
     return played;
 }

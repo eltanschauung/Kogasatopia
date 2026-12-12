@@ -7,7 +7,10 @@
 #define SOUND_PLASMA_OVERHEAT "weapons/halo_ce/plasrifle_overheat_10b.wav"
 #define SOUND_PLASMA_COOLED "weapons/flaregun_tube_closefinish.wav"
 
-bool g_bPlasmaHooked[MAX_TRACKED_ENTITIES];
+// Index all hooked pistols, not just current plasma rifles: attributes can
+// change in place. Position is one-based so an unused edict needs no setup.
+int g_PlasmaPistols[MAX_TRACKED_ENTITIES], g_PlasmaCount;
+int g_PlasmaPosition[MAX_TRACKED_ENTITIES];
 int g_iPlasmaRef[MAX_TRACKED_ENTITIES];
 float g_fPlasmaLastFireTime[MAX_TRACKED_ENTITIES];
 int g_iPlasmaShotsSeen[MAX_TRACKED_ENTITIES];
@@ -24,21 +27,37 @@ float g_fPlasmaHudTime[MAXPLAYERS + 1];
 static bool Plasma_IsWeapon(int weapon)
 {
 	return weapon > MaxClients && weapon < MAX_TRACKED_ENTITIES
-		&& IsValidEntity(weapon) && g_bPlasmaHooked[weapon]
+		&& g_PlasmaPosition[weapon] != 0 && EntRefToEntIndex(g_iPlasmaRef[weapon]) == weapon
 		&& TF2CustAttr_GetInt(weapon, ATTR_PLASMA_RIFLE, 0) != 0;
+}
+
+void Plasma_Untrack(int weapon)
+{
+	int position = g_PlasmaPosition[weapon];
+	if (!position) return;
+	int last = g_PlasmaPistols[--g_PlasmaCount];
+	g_PlasmaPistols[position - 1] = last;
+	g_PlasmaPosition[last] = position;
+	g_PlasmaPosition[weapon] = 0;
+	g_bPlasmaOwnsAttackLock[weapon] = false;
 }
 
 void Plasma_Hook(int weapon, const char[] classname)
 {
 	if (weapon <= MaxClients || weapon >= MAX_TRACKED_ENTITIES
 		|| dhook_CTFWeaponBase_PrimaryAttack == null
-		|| (!StrEqual(classname, "tf_weapon_pistol") && !StrEqual(classname, "tf_weapon_pistol_scout"))
-		|| g_bPlasmaHooked[weapon])
+		|| (!StrEqual(classname, "tf_weapon_pistol") && !StrEqual(classname, "tf_weapon_pistol_scout")))
 		return;
+	if (g_PlasmaPosition[weapon])
+	{
+		if (EntRefToEntIndex(g_iPlasmaRef[weapon]) == weapon) return;
+		Plasma_Untrack(weapon);
+	}
 
 	dhook_CTFWeaponBase_PrimaryAttack.HookEntity(Hook_Pre, weapon, Plasma_PrimaryAttack_Pre);
 	dhook_CTFWeaponBase_PrimaryAttack.HookEntity(Hook_Post, weapon, Plasma_PrimaryAttack_Post);
-	g_bPlasmaHooked[weapon] = true;
+	g_PlasmaPistols[g_PlasmaCount++] = weapon;
+	g_PlasmaPosition[weapon] = g_PlasmaCount;
 	g_iPlasmaRef[weapon] = EntIndexToEntRef(weapon);
 	g_fPlasmaLastFireTime[weapon] = GetEntPropFloat(weapon, Prop_Send, "m_flLastFireTime");
 	g_iPlasmaShotsSeen[weapon] = 0;
@@ -103,9 +122,10 @@ static void Plasma_PlayCooledSound(int weapon, float previousHeat)
 void Plasma_OnWeaponSwitchPost(int client)
 {
 	// Sync immediately after a successful switch, not just on the next frame.
-	for (int weapon = MaxClients + 1; weapon < MAX_TRACKED_ENTITIES; weapon++)
+	for (int i = g_PlasmaCount - 1; i >= 0; i--)
 	{
-		if (!g_bPlasmaHooked[weapon] || EntRefToEntIndex(g_iPlasmaRef[weapon]) != weapon
+		int weapon = g_PlasmaPistols[i];
+		if (EntRefToEntIndex(g_iPlasmaRef[weapon]) != weapon
 			|| GetEntPropEnt(weapon, Prop_Send, "m_hOwnerEntity") != client)
 			continue;
 		if (WeaponsGameplay_IsEnabled() && Plasma_IsWeapon(weapon))
@@ -117,9 +137,10 @@ void Plasma_OnWeaponSwitchPost(int client)
 
 void Plasma_ClearAll()
 {
-	for (int weapon = MaxClients + 1; weapon < MAX_TRACKED_ENTITIES; weapon++)
+	for (int i = g_PlasmaCount - 1; i >= 0; i--)
 	{
-		if (g_bPlasmaHooked[weapon] && EntRefToEntIndex(g_iPlasmaRef[weapon]) == weapon)
+		int weapon = g_PlasmaPistols[i];
+		if (EntRefToEntIndex(g_iPlasmaRef[weapon]) == weapon)
 		{
 			Plasma_UnlockAttack(weapon);
 			g_fPlasmaLastFireTime[weapon] = GetEntPropFloat(weapon, Prop_Send, "m_flLastFireTime");
@@ -161,6 +182,7 @@ static void Plasma_UpdateHeat(int weapon)
 		return;
 	}
 
+	if (previousHeat <= 0.0) return;
 	int owner = GetEntPropEnt(weapon, Prop_Send, "m_hOwnerEntity");
 	bool triggerHeld = Weapons_IsClientInGame(owner) && IsPlayerAlive(owner)
 		&& GetEntPropEnt(owner, Prop_Send, "m_hActiveWeapon") == weapon
@@ -250,8 +272,9 @@ public Action Command_PlasmaStatus(int client, int args)
 {
 	ReplyToCommand(client, "[Plasma firetime-v1] gameplay=%d", WeaponsGameplay_IsEnabled());
 	int found = 0;
-	for (int weapon = MaxClients + 1; weapon < MAX_TRACKED_ENTITIES; weapon++)
+	for (int i = g_PlasmaCount - 1; i >= 0; i--)
 	{
+		int weapon = g_PlasmaPistols[i];
 		if (!Plasma_IsWeapon(weapon))
 			continue;
 		char classname[64];
@@ -283,16 +306,25 @@ static void Plasma_ShowHeat(int client, int weapon)
 
 void Plasma_OnFrame()
 {
+	int visible[MAXPLAYERS + 1];
 	// Cooling continues while holstered/dropped; entity references prevent slot reuse.
-	for (int weapon = MaxClients + 1; weapon < MAX_TRACKED_ENTITIES; weapon++)
+	for (int i = g_PlasmaCount - 1; i >= 0; i--)
 	{
-		if (!g_bPlasmaHooked[weapon] || EntRefToEntIndex(g_iPlasmaRef[weapon]) != weapon)
+		int weapon = g_PlasmaPistols[i];
+		if (EntRefToEntIndex(g_iPlasmaRef[weapon]) != weapon)
+		{
+			Plasma_Untrack(weapon);
 			continue;
-		if (Plasma_IsWeapon(weapon))
+		}
+		if (TF2CustAttr_GetInt(weapon, ATTR_PLASMA_RIFLE, 0) != 0)
 		{
 			// Also observe shots outside the virtual PrimaryAttack call path.
 			Plasma_CheckShot(weapon);
 			Plasma_UpdateHeat(weapon);
+			int owner = GetEntPropEnt(weapon, Prop_Send, "m_hOwnerEntity");
+			if (Weapons_IsClientInGame(owner) && IsPlayerAlive(owner)
+				&& GetEntPropEnt(owner, Prop_Send, "m_hActiveWeapon") == weapon)
+				visible[owner] = weapon;
 		}
 		else
 		{
@@ -306,17 +338,11 @@ void Plasma_OnFrame()
 	}
 	for (int client = 1; client <= MaxClients; client++)
 	{
-		if (!Weapons_IsClientInGame(client))
-		{
-			g_iPlasmaHudRef[client] = 0;
-			continue;
-		}
-		int weapon = GetEntPropEnt(client, Prop_Send, "m_hActiveWeapon");
-		if (IsPlayerAlive(client) && Plasma_IsWeapon(weapon))
-			Plasma_ShowHeat(client, weapon);
+		if (visible[client])
+			Plasma_ShowHeat(client, visible[client]);
 		else if (g_iPlasmaHudRef[client] != 0)
 		{
-			PrintHintText(client, "");
+			if (Weapons_IsClientInGame(client)) PrintHintText(client, "");
 			g_iPlasmaHudRef[client] = 0;
 		}
 	}

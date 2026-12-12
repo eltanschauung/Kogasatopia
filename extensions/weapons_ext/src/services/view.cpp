@@ -16,7 +16,8 @@ std::array<bool,129> centered,customZoom;
 int minimum=20,maximum=160;
 int fovOffset,defaultOffset,activeOffset,eyeOffset,condOffset,alternateOffset;
 int flipSlot,slotSlot;
-SendOffsets offsets;
+SendProperty itemDefinition("m_iItemDefinitionIndex");
+SendProperty myWeapons("m_hMyWeapons");
 bool Zoomed(CBaseEntity *player,int client) {
     return customZoom[client] || (Field<uint32_t>(player,condOffset)&2u) || (Field<uint32_t>(player,alternateOffset)&2u);
 }
@@ -33,12 +34,12 @@ void ApplyCenterWeapon(CBaseEntity *weapon,int client) {
     const char *name=gamehelpers->GetEntityClassname(weapon);
     if(!name || std::strncmp(name,"tf_weapon_",10)) return;
     int slot=Virtual<int>(weapon,slotSlot); if(slot<0 || slot>2) return;
-    int definition=offsets.Get(weapon,"m_iItemDefinitionIndex");
+    int definition=itemDefinition.Get(weapon);
     bool original=definition>=0 && Field<uint16_t>(weapon,definition)==513;
     SetAttribute(weapon,289,centered[client] || original ? 1.0f : 0.0f);
 }
 void ApplyCenter(CBaseEntity *player,int client) {
-    void *weapons=offsets.Member(player,"m_hMyWeapons"); if(!weapons) return;
+    void *weapons=myWeapons.Member(player); if(!weapons) return;
     for(int i=0;i<48;++i) {
         int index=HandleIndex(Field<uint32_t>(weapons,i*4));
         auto *weapon=gamehelpers->ReferenceToEntity(index);

@@ -29,9 +29,18 @@ static int g_KogasaPerfSequence;
 static float g_KogasaPerfChildren[16];
 static int g_KogasaPerfCachedTick = -1, g_KogasaPerfStarts;
 static bool g_KogasaPerfEnabled;
+// Producers that observe CheckLag mode changes can skip even the per-tick
+// admission query. Other consumers keep the native-only admission contract.
+static bool g_KogasaPerfActive = true;
+stock void KogasaPerfSetActive(bool active)
+{
+    g_KogasaPerfActive = active;
+    g_KogasaPerfCachedTick = -1;
+}
+
 stock int KogasaPerfBegin()
 {
-    if (g_KogasaPerfDepth >= sizeof(g_KogasaPerfProfiles)) return -1;
+    if (!g_KogasaPerfActive || g_KogasaPerfDepth >= sizeof(g_KogasaPerfProfiles)) return -1;
     int tick = GetGameTickCount();
     if (tick != g_KogasaPerfCachedTick)
     {

@@ -78,7 +78,6 @@ void WeaponsModels_OnPluginStart() {
 		"Minimum free edicts kept before spawning cosmetic override wearables. Set to 0 to disable.",
 		_, true, 0.0);
 	HookEvent("player_death", WeaponsModels_OnPlayerDeath);
-	HookEvent("post_inventory_application", WeaponsModels_OnInventoryAppliedPost);
 	HookEvent("player_sapped_object", WeaponsModels_OnObjectSappedPost);
 
 	ResetModelAvailabilityCache();
@@ -202,8 +201,7 @@ void WeaponsModels_OnDroppedWeaponSpawnPost(int weapon) {
  * applying weapons by this time; however, they should implicitly invoke WeaponSwitchPost
  * (because of GiveNamedItem, etc.) so viewmodels should be correct.
  */
-void WeaponsModels_OnInventoryAppliedPost(Event event, const char[] name, bool dontBroadcast) {
-	int client = GetClientOfUserId(event.GetInt("userid"));
+void WeaponsModels_OnInventoryAppliedPost(int client) {
 	if (!Weapons_IsValidClient(client)) {
 		return;
 	}

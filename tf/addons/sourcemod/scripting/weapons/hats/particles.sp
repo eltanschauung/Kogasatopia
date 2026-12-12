@@ -9,7 +9,14 @@ int g_iHatParticleRef[2049];
 #define HAT_PARTICLE_REVISION_COUNT 32
 
 // Reserve immutable filenames, but never download/cache empty placeholders.
-bool CustomHats_ReserveParticleRevisions(ArrayList files)
+static void CustomHats_PrecacheBundle(StringMap downloads, const char[] path)
+{
+	if (!downloads.SetValue(path, true, false)) return;
+	AddFileToDownloadsTable(path);
+	PrecacheGeneric(path, true);
+}
+
+bool CustomHats_ReserveParticleRevisions(ArrayList files, StringMap downloads)
 {
 	bool changed;
 	char value[PLATFORM_MAX_PATH], path[PLATFORM_MAX_PATH];
@@ -58,8 +65,7 @@ bool CustomHats_ReserveParticleRevisions(ArrayList files)
 		}
 		if (FileExists(path, true))
 		{
-			AddFileToDownloadsTable(path);
-			PrecacheGeneric(path, true);
+			CustomHats_PrecacheBundle(downloads, path);
 		}
 	}
 	return changed;
@@ -133,6 +139,11 @@ static bool CustomHats_ReadParticleManifest(const char[] path, ArrayList files)
 void CustomHats_PrecacheParticles()
 {
 	ArrayList files = new ArrayList(ByteCountToCells(PLATFORM_MAX_PATH));
+	// One pass owns these indexes. A map/config reload always revalidates files.
+	StringMap downloads = new StringMap();
+	StringMap manifests = new StringMap();
+	StringMap effects = new StringMap();
+	StringMap attachments = new StringMap();
 	bool hasCustomPCF;
 	for (int i = 0; i < g_iHatCount; i++)
 	{
@@ -173,7 +184,7 @@ void CustomHats_PrecacheParticles()
 		else
 		{
 			bool changed = !FileExists(path);
-			if (CustomHats_ReserveParticleRevisions(files))
+			if (CustomHats_ReserveParticleRevisions(files, downloads))
 				changed = true;
 			for (int i = 0; i < g_iHatCount; i++)
 			{
@@ -191,6 +202,7 @@ void CustomHats_PrecacheParticles()
 						LogError("[CustomHats] Invalid/missing PCF for %s class %d: %s", g_Hats[i].id, classIndex, classAssets.particleFile);
 						continue;
 					}
+					if (!manifests.SetValue(classAssets.particleFile, true, false)) continue;
 					bool found;
 					char value[PLATFORM_MAX_PATH];
 					for (int n = 0; n < files.Length; n++)
@@ -215,8 +227,7 @@ void CustomHats_PrecacheParticles()
 						files.PushString(value);
 						changed = true;
 					}
-					AddFileToDownloadsTable(classAssets.particleFile);
-					PrecacheGeneric(classAssets.particleFile, true);
+					CustomHats_PrecacheBundle(downloads, classAssets.particleFile);
 				}
 			}
 			if (files.Length > 64)
@@ -256,6 +267,7 @@ void CustomHats_PrecacheParticles()
 		}
 	}
 	delete files;
+	manifests.Clear();
 
 	int table = FindStringTable("ParticleEffectNames");
 	bool fallbackLogged;
@@ -276,13 +288,14 @@ void CustomHats_PrecacheParticles()
 					LogError("[CustomHats] Invalid/missing PCF for %s class %d: %s", g_Hats[i].id, classIndex, classAssets.particleFile);
 					continue;
 				}
-				if (!CustomHats_PCFHasEffect(classAssets.particleFile, classAssets.particleEffect))
+				if (manifests.SetValue(classAssets.particleFile, true, false))
+					CustomHats_IndexParticleFile(classAssets.particleFile, effects);
+				if (!CustomHats_PCFHasEffect(effects, classAssets.particleFile, classAssets.particleEffect))
 				{
 					LogError("[CustomHats] Effect absent or unsupported PCF encoding: %s (%s)", classAssets.particleEffect, classAssets.particleFile);
 					continue;
 				}
-				AddFileToDownloadsTable(classAssets.particleFile);
-				PrecacheGeneric(classAssets.particleFile, true);
+				CustomHats_PrecacheBundle(downloads, classAssets.particleFile);
 				if (!canLoad && !fallbackLogged)
 				{
 					LogMessage("[CustomHats] Cache-dependent fallback: the map cannot load custom PCFs. Registering validated effect names and allowing emitters; clients must already have these definitions loaded from a compatible map or local mod. Downloading a PCF alone does not load it on this map.");
@@ -299,21 +312,39 @@ void CustomHats_PrecacheParticles()
 				LogError("[CustomHats] Particle effect not precached: %s (%s)", classAssets.particleEffect, g_Hats[i].id);
 				continue;
 			}
-			classAssets.particleInModel = CustomHats_ModelHasParticle(classAssets.model, classAssets.particleEffect);
+			char key[PLATFORM_MAX_PATH + 130];
+			FormatEx(key, sizeof(key), "%s\n%s", classAssets.model, classAssets.particleEffect);
+			bool embedded;
+			if (!attachments.GetValue(key, embedded))
+			{
+				embedded = CustomHats_ModelHasParticle(classAssets.model, classAssets.particleEffect);
+				attachments.SetValue(key, embedded);
+			}
+			classAssets.particleInModel = embedded;
 			g_HatClassVariants[i][classIndex] = classAssets;
 			LogMessage("[CustomHats] %s particle %s for %s class %d (%s).",
 				!canLoad && classAssets.particleFile[0] ? "Registered cache-dependent fallback" : "Loaded", classAssets.particleEffect,
 				g_Hats[i].id, classIndex, classAssets.particleInModel ? "model attachment" : "wearable emitter");
 		}
 	}
+	delete downloads;
+	delete manifests;
+	delete effects;
+	delete attachments;
 }
 
+bool CustomHats_PCFHasEffect(StringMap effects, const char[] path, const char[] effect)
+{
+	char key[PLATFORM_MAX_PATH + 130];
+	FormatEx(key, sizeof(key), "%s\n%s", path, effect);
+	return effects.ContainsKey(key);
+}
 
-bool CustomHats_PCFHasEffect(const char[] path, const char[] effect)
+void CustomHats_IndexParticleFile(const char[] path, StringMap effects)
 {
 	File file = OpenFile(path, "rb", true);
 	if (file == null)
-		return false;
+		return;
 	char value[1024];
 	int count;
 	if (file.ReadString(value, sizeof(value)) <= 0
@@ -321,7 +352,7 @@ bool CustomHats_PCFHasEffect(const char[] path, const char[] effect)
 		|| !file.ReadUint16(count) || count <= 0 || count > 8192)
 	{
 		delete file;
-		return false;
+		return;
 	}
 	bool[] definitions = new bool[count];
 	for (int i = 0; i < count; i++)
@@ -329,12 +360,12 @@ bool CustomHats_PCFHasEffect(const char[] path, const char[] effect)
 		if (file.ReadString(value, sizeof(value)) < 0)
 		{
 			delete file;
-			return false;
+			return;
 		}
 		definitions[i] = StrEqual(value, "DmeParticleSystemDefinition");
 	}
 	int elements;
-	bool found;
+	char key[PLATFORM_MAX_PATH + 130];
 	if (file.ReadInt32(elements) && elements > 0 && elements <= 65536)
 	{
 		for (int i = 0; i < elements; i++)
@@ -343,17 +374,16 @@ bool CustomHats_PCFHasEffect(const char[] path, const char[] effect)
 			if (!file.ReadUint16(type) || type >= count
 				|| file.ReadString(value, sizeof(value)) < 0)
 				break;
-			if (definitions[type] && StrEqual(value, effect))
+			if (definitions[type] && value[0] && strlen(value) < 128)
 			{
-				found = true;
-				break;
+				FormatEx(key, sizeof(key), "%s\n%s", path, value);
+				effects.SetValue(key, true);
 			}
 			if (!file.Seek(16, SEEK_CUR))
 				break;
 		}
 	}
 	delete file;
-	return found;
 }
 
 bool CustomHats_ModelHasParticle(const char[] model, const char[] effect)

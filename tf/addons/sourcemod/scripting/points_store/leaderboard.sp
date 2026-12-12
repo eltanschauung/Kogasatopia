@@ -44,8 +44,7 @@ static bool g_CurrencyLeaderboardReady;
 static bool g_CurrencyLeaderboardRefreshRequested;
 static bool g_CurrencyLeaderboardInFlight;
 static int g_CurrencyLeaderboardPreviousPopulation;
-static int g_CurrencyLeaderboardLivePopulation;
-static bool g_CurrencyLeaderboardSamplePopulation;
+#include "../include/map_population.inc"
 
 static char g_GemsSentLeaderboardSteamIds[CURRENCY_LEADERBOARD_LIMIT][32];
 static char g_GemsSentLeaderboardNames[CURRENCY_LEADERBOARD_LIMIT][128];
@@ -170,28 +169,21 @@ public Action GemsSentLeaderboard_Retry(Handle timer)
     return Plugin_Stop;
 }
 
-public void OnGameFrame()
-{
-    if (g_CurrencyLeaderboardSamplePopulation) g_CurrencyLeaderboardLivePopulation = GetClientCount(false);
-}
-
 void CurrencyLeaderboard_OnMapEnd()
 {
     // OnMapEnd itself can follow client teardown; use the last live frame.
-    g_CurrencyLeaderboardPreviousPopulation = g_CurrencyLeaderboardLivePopulation;
-    g_CurrencyLeaderboardSamplePopulation = false;
+    g_CurrencyLeaderboardPreviousPopulation = MapPopulation_Finish();
 }
 
 void CurrencyLeaderboard_OnMapStart()
 {
     g_CurrencyLeaderboardGeneration++;
-    g_CurrencyLeaderboardLivePopulation = GetClientCount(false);
-    g_CurrencyLeaderboardSamplePopulation = true;
+    int population = MapPopulation_Start();
     // Initialize once even after a quiet server start. Later map refreshes use
     // the outgoing map's population; new-map signon can report zero clients.
     g_CurrencyLeaderboardInFlight = false;
     g_CurrencyLeaderboardRefreshRequested = !g_CurrencyLeaderboardReady
-        || g_CurrencyLeaderboardPreviousPopulation > 2 || GetClientCount(false) > 2;
+        || g_CurrencyLeaderboardPreviousPopulation > 2 || population > 2;
     CurrencyLeaderboard_RefreshIfRequested();
 }
 

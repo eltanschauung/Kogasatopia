@@ -55,6 +55,8 @@ public void WeaponsGameplay_OnEnabledChanged(ConVar convar, const char[] oldValu
 {
 	bool enabled = WeaponsGameplay_IsEnabled();
 	WeaponsGameplay_SetPatchesEnabled(enabled);
+	// Release locks on disable; baseline shots fired while disabled on enable.
+	Plasma_ClearAll();
 
 	for (int client = 1; client <= MaxClients; client++)
 	{
@@ -97,17 +99,9 @@ void Escampette_OnDamageTaken(int victim, int attacker, float damage, const floa
 	EmitAmbientSound(SOUND_POMSON_DRAIN, damagePosition, victim, SNDLEVEL_NORMAL);
 }
 
-public Action Event_Resupply(Event event, const char[] name, bool dontBroadcast)
+void WeaponsGameplay_OnResupply(int client, int userId)
 {
-	if (!WeaponsGameplay_IsEnabled())
-	{
-		return Plugin_Continue;
-	}
-
-	int userId = event.GetInt("userid");
-	int client = GetClientOfUserId(userId);
-	if (client <= 0 || !IsClientInGame(client))
-		return Plugin_Continue;
+	if (!WeaponsGameplay_IsEnabled()) return;
 	BlastJumpJarate_ClearPending(client);
 	Escampette_QueueSpeedRecalculation(client);
 	HuntingRevolver_ResetClient(client);
@@ -117,21 +111,19 @@ public Action Event_Resupply(Event event, const char[] name, bool dontBroadcast)
 	}
 
 	VitaSaw_ApplyStoredCharge(client);
-	RequestFrame(Harvester_FrameSyncHealTimer, GetClientUserId(client));
+	RequestFrame(Harvester_FrameSyncHealTimer, userId);
 
 	if (tf2_players[client].shockCharge != 30)
 	{
 		tf2_players[client].shockCharge = 29; // The 29 is for visual effect
 		ShockCharge_StartTimer(client);
-		return Plugin_Changed;
+		return;
 	}
 
 	if (tf2_players[client].sprokeTimer != null)
 	{
 		Sproke_ClearEffect(client, false, true);
 	}
-	return Plugin_Continue;
-
 }
 
 public Action OnPlayerSpawn(Event event, const char[] name, bool dontBroadcast)

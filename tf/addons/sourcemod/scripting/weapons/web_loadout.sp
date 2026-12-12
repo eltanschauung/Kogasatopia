@@ -27,8 +27,6 @@ void WeaponsWeb_OnPluginStart()
 	g_WeaponsWebDatabaseCvar.AddChangeHook(WeaponsWeb_OnDatabaseChanged);
 	g_WeaponsWebActionsInFlight = new StringMap();
 	WeaponsWeb_GenerateToken(g_WeaponsWebServerStamp, sizeof(g_WeaponsWebServerStamp));
-	g_WeaponsWebPollTimer = CreateTimer(WEAPONS_WEB_POLL_INTERVAL, WeaponsWeb_PollTimer,
-		_, TIMER_REPEAT);
 	WeaponsWeb_ConnectDatabase();
 }
 
@@ -309,6 +307,8 @@ static bool WeaponsWeb_CreateSession(int client, int classIndex, const char[] cl
 	pack.WriteString(token);
 	g_WeaponsWebDb.Query(WeaponsWeb_OnSessionCreated, query, pack);
 	g_WeaponsWebActiveUntil = now + WEAPONS_WEB_SESSION_LIFETIME;
+	if (g_WeaponsWebPollTimer == null)
+		g_WeaponsWebPollTimer = CreateTimer(WEAPONS_WEB_POLL_INTERVAL, WeaponsWeb_PollTimer, _, TIMER_REPEAT);
 	return true;
 }
 
@@ -410,8 +410,12 @@ static void WeaponsWeb_BuildLockedPurchaseKeys(int client, int playerClass,
 
 public Action WeaponsWeb_PollTimer(Handle timer)
 {
-	if (!g_WeaponsWebDbReady || g_WeaponsWebPollPending
-		|| GetTime() > g_WeaponsWebActiveUntil) return Plugin_Continue;
+	if (GetTime() > g_WeaponsWebActiveUntil)
+	{
+		g_WeaponsWebPollTimer = null;
+		return Plugin_Stop;
+	}
+	if (!g_WeaponsWebDbReady || g_WeaponsWebPollPending) return Plugin_Continue;
 	g_WeaponsWebPollPending = true;
 	char escapedStamp[65], query[2048];
 	if (!Db_Escape(g_WeaponsWebDb, g_WeaponsWebServerStamp, escapedStamp,

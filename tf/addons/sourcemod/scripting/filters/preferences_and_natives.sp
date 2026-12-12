@@ -445,6 +445,7 @@ public void Filters_OnMemomanChanged(ConVar convar, const char[] oldValue, const
 
 public void OnClientConnected(int client)
 {
+    MapPopulation_Changed();
     FiltersDeafen_ResetClient(client);
     MuteCheck_ResetClient(client);
     g_bMuteMode[client] = false;
@@ -464,6 +465,7 @@ public void OnClientPutInServer(int client)
 
 public void OnClientDisconnect(int client)
 {
+    MapPopulation_Changed();
     Filters_ClearDisguise(client);
     MuteCheck_ResetClient(client);
     g_bMuteMode[client] = false;

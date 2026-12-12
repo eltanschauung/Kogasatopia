@@ -1,9 +1,18 @@
-public void WeaponsGameplay_FrameApplyWearerAttributes(any userId)
+static int s_WearerRefreshSerial[MAXPLAYERS + 1];
+
+void WeaponsGameplay_ResetWearerRefresh(int client)
 {
-	int client = GetClientOfUserId(userId);
-	WeaponsGameplay_ApplyPrimaryClipBonusFromLoadout(client);
-	WeaponsGameplay_ApplyPipebombDecreaseFromLoadout(client);
-	WeaponsGameplay_ApplyStickyFizzleTimeFromLoadout(client);
+	s_WearerRefreshSerial[client] = 0;
+}
+
+public void WeaponsGameplay_FrameApplyWearerAttributes(int serial)
+{
+	int client = GetClientFromSerial(serial);
+	if (!Weapons_IsClientInGame(client) || s_WearerRefreshSerial[client] != serial) return;
+	s_WearerRefreshSerial[client] = 0;
+	int profile = KogasaPerfBegin();
+	WeaponsGameplay_ApplyWearerAttributes(client);
+	WeaponsPerf_EndClient(profile, "Inventory/wearer_attributes", client);
 }
 
 void WeaponsGameplay_QueueWearerAttributeRefresh(int client)
@@ -11,7 +20,10 @@ void WeaponsGameplay_QueueWearerAttributeRefresh(int client)
 	if (!Weapons_IsClientInGame(client))
 		return;
 
-	RequestFrame(WeaponsGameplay_FrameApplyWearerAttributes, GetClientUserId(client));
+	int serial = GetClientSerial(client);
+	if (s_WearerRefreshSerial[client] == serial) return;
+	s_WearerRefreshSerial[client] = serial;
+	RequestFrame(WeaponsGameplay_FrameApplyWearerAttributes, serial);
 }
 
 void WeaponsGameplay_OnItemRuntimeStateReady(int client, int entity)

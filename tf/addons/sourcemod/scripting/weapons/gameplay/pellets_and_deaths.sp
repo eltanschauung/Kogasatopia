@@ -124,7 +124,7 @@ public Action Event_PlayerDeath(Event event, const char[] name, bool dontBroadca
 	tf2_players[client].accuracyStreakExpiresAt = 0.0;
 	SecondaryDamageRefill_Reset(client);
 
-	VitaSaw_CacheCharge(client, false);
+	VitaSaw_CacheDeathCharge(client);
 
 	int attackerId = event.GetInt("attacker");
 	int attacker = GetClientOfUserId(attackerId);

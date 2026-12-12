@@ -177,6 +177,7 @@ public void OnClientAuthorized(int client, const char[] auth)
 
 public void OnClientConnected(int client)
 {
+    MapPopulation_Changed();
     WelfareRobot_ResetClient(client);
 }
 
@@ -198,6 +199,7 @@ public void OnClientPostAdminCheck(int client)
 
 public void OnClientDisconnect(int client)
 {
+    MapPopulation_Changed();
     WelfareRobot_ResetClient(client);
     GameplayRewards_OnClientDisconnect(client);
     Bounties_OnClientDisconnect(client);

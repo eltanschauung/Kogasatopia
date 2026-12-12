@@ -23,8 +23,7 @@ EngineerBuildingPolicy g_EngineerBuildingPolicy[MAXPLAYERS + 1];
 void WeaponsBuildings_OnPluginStart()
 {
     WeaponsBuildings_ResetAll();
-    HookEvent("post_inventory_application", WeaponsBuildings_OnInventoryApplied, EventHookMode_Post);
-    HookEvent("player_builtobject", WeaponsBuildings_OnInventoryApplied, EventHookMode_Post);
+    HookEvent("player_builtobject", WeaponsBuildings_OnObjectBuilt, EventHookMode_Post);
     AddCommandListener(WeaponsBuildings_OnBuildCommand, "build");
 }
 
@@ -95,9 +94,12 @@ static bool WeaponsBuildings_HasRestriction(int client)
 {
     int profile = KogasaPerfBegin();
     bool restricted = WeaponsBuildings_CheckRestriction(client);
-    char detail[32];
-    FormatEx(detail, sizeof(detail), "restricted=%d", restricted);
-    WeaponsPerf_EndClient(profile, "EngineerBuildings/check", client, detail);
+    if (profile >= 0)
+    {
+        char detail[32];
+        FormatEx(detail, sizeof(detail), "restricted=%d", restricted);
+        WeaponsPerf_EndClient(profile, "EngineerBuildings/check", client, detail);
+    }
     return restricted;
 }
 
@@ -140,9 +142,12 @@ static void WeaponsBuildings_Prepare(int client, bool incomingInventory)
     g_EngineerBuildingPolicy[client].prepared = engineer;
     g_EngineerBuildingPolicy[client].suppressTools = restricted;
     WeaponsLoadout_InvalidateClient(client);
-    char detail[48];
-    FormatEx(detail, sizeof(detail), "inventory=%d;suppress=%d", incomingInventory, restricted);
-    WeaponsPerf_EndClient(profile, "EngineerBuildings/prepare", client, detail);
+    if (profile >= 0)
+    {
+        char detail[48];
+        FormatEx(detail, sizeof(detail), "inventory=%d;suppress=%d", incomingInventory, restricted);
+        WeaponsPerf_EndClient(profile, "EngineerBuildings/prepare", client, detail);
+    }
 }
 
 void WeaponsBuildings_BeginInventory(int client)
@@ -307,9 +312,12 @@ static int WeaponsBuildings_DestroyOwned(int client, bool inventoryApplied)
             }
         }
     }
-    char detail[64];
-    FormatEx(detail, sizeof(detail), "native=%d;removed=%d;inventory=%d", nativeAvailable, removed, inventoryApplied);
-    WeaponsPerf_EndClient(profile, "EngineerBuildings/destroy_owned", client, detail);
+    if (profile >= 0)
+    {
+        char detail[64];
+        FormatEx(detail, sizeof(detail), "native=%d;removed=%d;inventory=%d", nativeAvailable, removed, inventoryApplied);
+        WeaponsPerf_EndClient(profile, "EngineerBuildings/destroy_owned", client, detail);
+    }
     return removed;
 }
 
@@ -345,9 +353,12 @@ static int WeaponsBuildings_StripTools(int client)
             removed++;
         }
     }
-    char detail[32];
-    FormatEx(detail, sizeof(detail), "removed=%d", removed);
-    WeaponsPerf_EndClient(profile, "EngineerBuildings/strip_tools", client, detail);
+    if (profile >= 0)
+    {
+        char detail[32];
+        FormatEx(detail, sizeof(detail), "removed=%d", removed);
+        WeaponsPerf_EndClient(profile, "EngineerBuildings/strip_tools", client, detail);
+    }
     return removed;
 }
 
@@ -385,13 +396,16 @@ static void WeaponsBuildings_ReconcileNow(int client, bool inventoryApplied)
         if (IsPlayerAlive(client)) TF2_RegeneratePlayer(client);
     }
 
-    char detail[96];
-    FormatEx(detail, sizeof(detail), "inventory=%d;before=%d;after=%d;blocked=%d;custom_skips=%d",
-        inventoryApplied, before, restricted, blocked, skipped);
-    WeaponsPerf_EndClient(profile, "EngineerBuildings/reconcile", client, detail);
+    if (profile >= 0)
+    {
+        char detail[96];
+        FormatEx(detail, sizeof(detail), "inventory=%d;before=%d;after=%d;blocked=%d;custom_skips=%d",
+            inventoryApplied, before, restricted, blocked, skipped);
+        WeaponsPerf_EndClient(profile, "EngineerBuildings/reconcile", client, detail);
+    }
 }
 
-public void WeaponsBuildings_OnInventoryApplied(Event event, const char[] name, bool dontBroadcast)
+public void WeaponsBuildings_OnObjectBuilt(Event event, const char[] name, bool dontBroadcast)
 {
     WeaponsBuildings_RequestReconcile(GetClientOfUserId(event.GetInt("userid")), true);
 }

@@ -19,7 +19,15 @@ static bool VitaSaw_GetMedigun(int client, int &medigun)
 	return IsValidWeaponEntity(medigun);
 }
 
-void VitaSaw_CacheCharge(int client, bool requireAlive = true)
+void VitaSaw_CacheLiveCharge(int client)
+{
+	if (TF2_GetPlayerClass(client) == TFClass_Medic)
+		VitaSaw_ReadCharge(client, true);
+	else if (tf2_players[client].lastUberMedigunDefIndex != 0)
+		VitaSaw_ClearStoredCharge(client);
+}
+
+void VitaSaw_CacheDeathCharge(int client)
 {
 	if (!Accuracy_IsValidClient(client) || TF2_GetPlayerClass(client) != TFClass_Medic)
 	{
@@ -27,13 +35,15 @@ void VitaSaw_CacheCharge(int client, bool requireAlive = true)
 		return;
 	}
 
-	if (requireAlive && !IsPlayerAlive(client))
-		return;
+	VitaSaw_ReadCharge(client, false);
+}
 
+static void VitaSaw_ReadCharge(int client, bool clearMissing)
+{
 	int medigun;
 	if (!VitaSaw_IsEquipped(client) || !VitaSaw_GetMedigun(client, medigun))
 	{
-		if (requireAlive)
+		if (clearMissing)
 		{
 			VitaSaw_ClearStoredCharge(client);
 		}

@@ -440,7 +440,8 @@ MRESReturn OnManageRegularWeaponsPost(int client, Handle hParams)
     if (g_WeaponsInventoryProfileDepth > 0)
     {
         g_WeaponsInventoryProfileDepth--;
-        if (g_WeaponsInventoryProfileDepth < sizeof(g_WeaponsInventoryProfiles))
+        if (g_WeaponsInventoryProfileDepth < sizeof(g_WeaponsInventoryProfiles)
+            && g_WeaponsInventoryProfiles[g_WeaponsInventoryProfileDepth] >= 0)
         {
             char playerClass[16] = "unknown", scope[72];
             if (Weapons_IsValidClient(client))

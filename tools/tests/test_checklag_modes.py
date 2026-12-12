@@ -28,6 +28,7 @@ class ModePolicy(unittest.TestCase):
         enabled=body(MODE,'Native_CheckLagIsProfilingEnabled')
         self.assertIn('g_CheckLagMode == 3',enabled)
         self.assertIn('CHECKLAG_PROFILE_STRIDE',enabled)
+        self.assertLess(enabled.index('g_CheckLagMode == 3'),enabled.index('GetGameTickCount()'))
         native=body(DIAG,'Native_CheckLagRecordScope')
         self.assertLess(native.index('g_CheckLagMode != 3'),native.index('GetNativeString'))
     def test_no_expensive_work_on_frame_path(self):
@@ -35,6 +36,16 @@ class ModePolicy(unittest.TestCase):
         for forbidden in ['Profiler','CheckLag_SelfBegin','CheckLag_HostPoll','OpenFile','PluginStats_Record','FormatEx','LogMessage','StringMap']:
             self.assertNotIn(forbidden,frame)
         self.assertIn('CHECKLAG_SLOW_FRAME_MS',frame)
+        basic=frame[frame.index('else'):]
+        self.assertLess(basic.index('if (!slow) return'),basic.index('GetGameTickCount()'))
+    def test_inventory_profiling_is_detached_outside_mode_three(self):
+        diagnostics=source('weapons/inventory_diagnostics.sp')
+        begin=body(PERF,'stock int KogasaPerfBegin(')
+        self.assertLess(begin.index('!g_KogasaPerfActive'),begin.index('GetGameTickCount()'))
+        self.assertIn('KogasaPerfSetActive(s_CheckLagMode != null && s_CheckLagMode.IntValue == 3)',diagnostics)
+        refresh=body(diagnostics,'public void WeaponsInventoryDiagnostics_Refresh(')
+        self.assertLess(refresh.index('s_CheckLagMode.IntValue != 3'),refresh.index('WeaponsInventoryDiagnostics_Shutdown()'))
+        self.assertLess(refresh.index('return;'),refresh.index('DynamicDetour.FromConf'))
     def test_basic_snapshot_precedes_detailed_work(self):
         snapshot=body(DIAG,'void CheckLag_LogSnapshot(')
         self.assertLess(snapshot.index('g_CheckLagMode == 2'),snapshot.index('GetClientAvgLoss'))
@@ -68,8 +79,10 @@ class ModePolicy(unittest.TestCase):
     def test_sampling_budget_is_bounded(self):
         stride=int(constant(DIAG,'CHECKLAG_PROFILE_STRIDE'))
         budget=int(constant(DIAG,'CHECKLAG_SCOPE_TICK_BUDGET'))
-        for mode in range(4):
-            admitted=sum(min(10000,budget) for tick in range(66) if mode==3 and tick%stride==0)
-            self.assertLessEqual(admitted,160 if mode==3 else 0)
+        def sampled(tick):
+            return tick % stride == (tick // stride * 5) % stride
+        self.assertEqual({t%stride for t in range(stride**2) if sampled(t)},set(range(stride)))
+        for start in range(stride**2):
+            self.assertLessEqual(sum(sampled(t) for t in range(start,start+66))*budget,160)
 
 if __name__=='__main__': unittest.main()
