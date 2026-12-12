@@ -247,18 +247,21 @@ void ApplyFiltersIfNeeded(char[] message, int maxlen, const ChatContext context)
     FilterString(message, maxlen);
 }
 
-bool HandleCordModeBlacklistedChat(int client, const char[] message, const ChatContext context, const char[] senderMessage = "")
+bool HandleCordModeBlacklistedChat(int client, const char[] message, const ChatContext context, bool teamChat)
 {
     if (!context.isBlacklisted || !context.cordMode)
     {
         return false;
     }
 
+    bool teamOnly = teamChat || (g_hFiltersTeamChat != null && g_hFiltersTeamChat.BoolValue);
+    int senderTeam = GetClientTeam(client);
     for (int i = 1; i <= MaxClients; i++)
     {
-        if (IsClientInGame(i) && g_PlayerState[i].isBlacklisted && Filters_ShouldReceiveChat(i, client))
+        if (i != client && Filters_ShouldReceiveChat(i, client)
+            && g_PlayerState[i].isBlacklisted && (!teamOnly || GetClientTeam(i) == senderTeam))
         {
-            Filters_SendChatToReceiver(i, client, message, senderMessage);
+            Filters_SendChatToReceiver(i, client, message);
         }
     }
 
@@ -270,11 +273,10 @@ bool HandleCordModeBlacklistedChat(int client, const char[] message, const ChatC
     return true;
 }
 
-bool HandleRestrictedMessage(int client, const char[] message, const ChatContext context, const char[] senderMessage = "")
+bool HandleRestrictedMessage(int client, const char[] message, const ChatContext context)
 {
     if (((context.hasBlacklistedTerm && !context.isWhitelisted) && !context.cordMode) || context.isGagged)
     {
-        CPrintToChatEx(client, client, "%s", senderMessage[0] ? senderMessage : message);
         PrintToServer("x: %s", message);
         SendToWhitelistedAdmins(client, message, "x:");
         if (context.isBlacklistRateLimited)
@@ -462,10 +464,10 @@ void SendToWhitelistedAdmins(int sender, const char[] message, const char[] pref
 
     for (int i = 1; i <= MaxClients; i++)
     {
-        if (!IsClientInGame(i))
+        if (i == sender || !Filters_IsRealClientInGame(i))
             continue;
 
-        if (g_PlayerState[i].isWhitelisted)
+        if (Filters_GetAdminsDbLevel(i) >= 2)
         {
             if (prefix[0] != '\0')
             {

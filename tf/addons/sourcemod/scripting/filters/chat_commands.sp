@@ -191,8 +191,7 @@ public Action OnClientSayCommand(int client, const char[] command, const char[] 
     bool sourceModCommand = IsChatTrigger();
     bool passthroughSayAlias = CheckConfiguredBareCommand(sArgs);
 
-    // Gagged chat is echoed to its sender and monitored by Filters, but
-    // chat-triggered commands must remain blocked.
+    // Keep chat-triggered commands blocked for gagged clients.
     if (FiltersBaseComm_IsClientGagged(client)
         && (sourceModCommand || passthroughSayAlias || sArgs[0] == '/'))
         return Plugin_Stop;
@@ -231,15 +230,8 @@ public Action OnClientSayCommand(int client, const char[] command, const char[] 
     }
 
     g_DisguiseChatInProgress[client] = g_DisguiseActive[client];
-    Filters_ScheduleArchivedMessageTriggers(client, sArgs);
     bool blacklistRateLimited = Filters_IsBlacklistChatRateLimited(client);
-
-    if (TryHandleTeamChat(client, command, sArgs, dead, blacklistRateLimited))
-    {
-        g_DisguiseChatInProgress[client] = false;
-        return Filters_FinalizeChat(sourceModCommand, passthroughSayAlias);
-    }
-
+    bool teamChat = StrEqual(command, "say_team");
     ChatContext context;
     BuildChatContext(client, sArgs, context, blacklistRateLimited);
 
@@ -266,45 +258,48 @@ public Action OnClientSayCommand(int client, const char[] command, const char[] 
     char displayName[384];
     BuildChatDisplayName(client, displayName, sizeof(displayName));
 
+    char teamPrefix[20];
+    if (teamChat)
+    {
+        BuildTeamTag(GetClientTeam(client), teamPrefix, sizeof(teamPrefix));
+        StrCat(teamPrefix, sizeof(teamPrefix), " ");
+    }
+
     char output[256];
-    Format(output, sizeof(output), "%s%s%s%s : %s", messageColorTag, dead, displayName, messageColorTag, publicBody);
+    Format(output, sizeof(output), "%s%s%s%s%s : %s", messageColorTag, dead, teamPrefix, displayName, messageColorTag, publicBody);
 
     char senderOutput[256];
     senderOutput[0] = '\0';
     if (hasPrivateOriginal)
     {
-        Format(senderOutput, sizeof(senderOutput), "%s%s%s%s : %s", messageColorTag, dead, displayName, messageColorTag, sArgs);
+        Format(senderOutput, sizeof(senderOutput), "%s%s%s%s%s : %s", messageColorTag, dead, teamPrefix, displayName, messageColorTag, sArgs);
     }
 
     ApplyFiltersIfNeeded(output, sizeof(output), context);
 
-    // Gags must take precedence over every delivery mode so the message is
-    // suppressed in-game while still being queued for the polling outbox.
-    if (HandleRestrictedMessage(client, output, context, senderOutput))
+    // Both channels must pass moderation before triggering public effects.
+    if (HandleRestrictedMessage(client, output, context)
+        || HandleCordModeBlacklistedChat(client, output, context, teamChat))
     {
         g_DisguiseChatInProgress[client] = false;
         return Filters_FinalizeChat(sourceModCommand, passthroughSayAlias);
     }
 
-    if (HandleCordModeBlacklistedChat(client, output, context, senderOutput))
-    {
-        g_DisguiseChatInProgress[client] = false;
-        return Filters_FinalizeChat(sourceModCommand, passthroughSayAlias);
-    }
-
+    Filters_ScheduleArchivedMessageTriggers(client, sArgs);
     if (Filters_TryReplaceConnectedParseeMessage(client, output, senderOutput, sArgs))
     {
         g_DisguiseChatInProgress[client] = false;
         return Filters_FinalizeChat(sourceModCommand, passthroughSayAlias);
     }
 
-    if (HandleEnabledChat(client, output, context, senderOutput))
+    if (teamChat)
     {
-        g_DisguiseChatInProgress[client] = false;
-        return Filters_FinalizeChat(sourceModCommand, passthroughSayAlias);
+        DeliverTeamChat(client, output, senderOutput, context.cordMode);
     }
-
-    SendFallbackMessage(client);
+    else if (!HandleEnabledChat(client, output, context, senderOutput))
+    {
+        SendFallbackMessage(client);
+    }
     g_DisguiseChatInProgress[client] = false;
     return Filters_FinalizeChat(sourceModCommand, passthroughSayAlias);
 }
@@ -1001,85 +996,10 @@ bool HandleListStatusCommand(int client, const char[] sArgs)
     return true;
 }
 
-bool TryHandleTeamChat(int client, const char[] command, const char[] sArgs,
-    const char[] deadPrefix, bool blacklistRateLimited)
+void DeliverTeamChat(int client, const char[] output, const char[] senderOutput, bool cordMode)
 {
-    if (!StrEqual(command, "say_team"))
-    {
-        return false;
-    }
-
-    Filters_RefreshAdminDbStatus(client);
-
-    char tag[16];
-    BuildTeamTag(GetClientTeam(client), tag, sizeof(tag));
-
-    char messageColorTag[16];
-    BuildMessageColorTag(client, messageColorTag, sizeof(messageColorTag));
-
-    char displayName[384];
-    BuildChatDisplayName(client, displayName, sizeof(displayName));
-
-    char publicBody[256];
-    bool hasPrivateOriginal = Filters_FindGoodnightStopperReplacement(client, sArgs, publicBody, sizeof(publicBody));
-    if (!hasPrivateOriginal)
-    {
-        strcopy(publicBody, sizeof(publicBody), sArgs);
-    }
-
-    char output[256];
-    Format(output, sizeof(output), "%s%s%s %s%s : %s", messageColorTag, deadPrefix, tag, displayName, messageColorTag, publicBody);
-
-    char senderOutput[256];
-    senderOutput[0] = '\0';
-    if (hasPrivateOriginal)
-    {
-        Format(senderOutput, sizeof(senderOutput), "%s%s%s %s%s : %s", messageColorTag, deadPrefix, tag, displayName, messageColorTag, sArgs);
-    }
-
-    if (Filters_IsClientGagged(client) || blacklistRateLimited)
-    {
-        CPrintToChatEx(client, client, "%s", senderOutput[0] ? senderOutput : output);
-        PrintToServer("x: %s", output);
-        SendToWhitelistedAdmins(client, output, "x:");
-        if (blacklistRateLimited)
-        {
-            Filters_LogChatMessage(client, output);
-        }
-        else
-        {
-            Filters_RelayChatToServers(client, output);
-        }
-        return true;
-    }
-
-    if (Filters_TryReplaceConnectedParseeMessage(client, output, senderOutput, sArgs))
-    {
-        return true;
-    }
-
-    int filterMode = Filters_GetFilterMode();
-    bool cordMode = filterMode != 0;
     if (cordMode)
     {
-        if (g_PlayerState[client].isBlacklisted)
-        {
-            for (int i = 1; i <= MaxClients; i++)
-            {
-                if (IsClientInGame(i) && g_PlayerState[i].isBlacklisted && Filters_ShouldReceiveChat(i, client))
-                {
-                    Filters_SendChatToReceiver(i, client, output, senderOutput);
-                }
-            }
-
-            if (Filters_CordModeWhitelistedCanReceiveBlacklisted())
-            {
-                SendToWhitelistedAdminsBlacklisted(client, output, "fm1:");
-            }
-            PrintToServer("x: %s", output);
-            return true;
-        }
-
         int senderTeam = GetClientTeam(client);
         char prefixed[256];
         bool prefixedReady = false;
@@ -1116,7 +1036,7 @@ bool TryHandleTeamChat(int client, const char[] command, const char[] sArgs,
         }
 
         PrintToServer("%s", output);
-        return true;
+        return;
     }
 
     if (g_PlayerState[client].isBlacklisted)
@@ -1165,5 +1085,4 @@ bool TryHandleTeamChat(int client, const char[] command, const char[] sArgs,
         }
     }
     PrintToServer("%s", output);
-    return true;
 }
