@@ -615,7 +615,7 @@ public any Native_Filters_GetSteamIdChatName(Handle plugin, int numParams)
                 escapedSteam64);
 
             DBResultSet results = SQL_Query(g_hFiltersDb, query);
-            if (results != null && results.FetchRow())
+            if (results != null && SQL_HasResultSet(results) && results.FetchRow())
             {
                 char displayName[128];
                 char color[32];
