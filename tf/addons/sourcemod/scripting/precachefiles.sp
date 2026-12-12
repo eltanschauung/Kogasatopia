@@ -53,14 +53,6 @@ public void OnPluginStart()
     );
     g_CvarAddDownloads.AddChangeHook(OnCvarChanged);
     UpdateDownloadSetting();
-
-    LoadPrecacheConfig();
-}
-
-public void OnConfigsExecuted()
-{
-    UpdateDownloadSetting();
-    LoadPrecacheConfig();
 }
 
 public void OnMapStart()
