@@ -164,6 +164,51 @@ void Filters_AssignVoiceGroup(int client)
     }
 }
 
+// The matrix tracks Filters' policy, not the current shared SDKTools value.
+static void Filters_EnsureVoiceBlock(int receiver, int sender)
+{
+    if (GetListenOverride(receiver, sender) != Listen_No)
+    {
+        SetListenOverride(receiver, sender, Listen_No);
+    }
+    g_VoiceBlocked[receiver][sender] = true;
+}
+
+// TeamChat resets every listener for this sender after the command listener runs.
+public Action Filters_OnTeamTalkEnd(int client, const char[] command, int argc)
+{
+    if (Filters_IsRealClientInGame(client))
+    {
+        RequestFrame(Filters_RestoreSenderBlocks, GetClientSerial(client));
+    }
+    return Plugin_Continue;
+}
+
+public void Filters_RestoreSenderBlocks(int serial)
+{
+    int sender = GetClientFromSerial(serial);
+    if (!Filters_IsRealClientInGame(sender)) return;
+
+    for (int receiver = 1; receiver <= MaxClients; receiver++)
+    {
+        if (g_VoiceBlocked[receiver][sender] && IsClientInGame(receiver))
+        {
+            Filters_EnsureVoiceBlock(receiver, sender);
+        }
+    }
+}
+
+void Filters_EnsureDeafenedReceiver(int receiver)
+{
+    for (int sender = 1; sender <= MaxClients; sender++)
+    {
+        if (sender != receiver && Filters_IsRealClientInGame(sender))
+        {
+            Filters_EnsureVoiceBlock(receiver, sender);
+        }
+    }
+}
+
 void Filters_UpdateVoiceOverrides()
 {
     int filterMode = Filters_GetFilterMode();
@@ -222,11 +267,7 @@ void Filters_UpdateVoiceOverrides()
 
             if (shouldBlock)
             {
-                if (!g_VoiceBlocked[receiver][sender])
-                {
-                    SetListenOverride(receiver, sender, Listen_No);
-                    g_VoiceBlocked[receiver][sender] = true;
-                }
+                Filters_EnsureVoiceBlock(receiver, sender);
             }
             else if (g_VoiceBlocked[receiver][sender])
             {

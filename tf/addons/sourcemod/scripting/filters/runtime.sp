@@ -35,6 +35,11 @@ void Filters_RefreshMuteDeafenState()
             g_MuteDeafened[client] = shouldDeafen;
             changed = true;
         }
+        else if ((shouldDeafen || FiltersDeafen_IsClientDeafened(client))
+            && Filters_IsRealClientInGame(client))
+        {
+            Filters_EnsureDeafenedReceiver(client);
+        }
     }
     if (changed) Filters_UpdateVoiceOverrides();
 }

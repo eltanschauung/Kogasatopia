@@ -34,6 +34,7 @@ public void OnPluginStart()
     LoadTranslations("common.phrases");
     FiltersBaseComm_Initialize();
     FiltersDeafen_Initialize();
+    AddCommandListener(Filters_OnTeamTalkEnd, "-teamtalk");
     Filters_EnsureCollections();
     LoadFilterConfig();
     Filters_CreateConVars();
