@@ -908,10 +908,6 @@ void SpecQueue_SetQueueSuspended(bool suspended, const char[] reason) {
 
 void SpecQueue_ActivatePlugin() {
     SpecQueue_ResetAutoQueueActivityBaselines();
-    if (FindPluginByFile("reservedslots.smx") != INVALID_HANDLE) {
-        LogMessage("Unloading reservedslots to prevent conflicts...");
-        ServerCommand("sm plugins unload reservedslots");
-    }
     SpecQueue_UpdateQueueSuspension();
     SpecQueue_SetVisibleMaxPlayers();
     SpecQueue_SchedulePlayerChangeChecks();

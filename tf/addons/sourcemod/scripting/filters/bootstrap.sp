@@ -1,12 +1,5 @@
 public APLRes AskPluginLoad2(Handle self, bool late, char[] error, int err_max)
 {
-    if (!FiltersBaseComm_PrepareMergedProvider(self, error, err_max))
-    {
-        return FiltersBaseComm_MigrationScheduled()
-            ? APLRes_SilentFailure
-            : APLRes_Failure;
-    }
-
     RegPluginLibrary("filters");
     CreateNative("Filters_IsRedlisted", Native_Filters_IsRedlisted);
     CreateNative("Filters_GetChatName", Native_Filters_GetChatName);
