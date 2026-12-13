@@ -11,6 +11,9 @@
 ConVar g_cvHatRemovalMode = null;
 Cookie g_HatVisibilityCookie = null;
 bool g_bHatsOff[MAXPLAYERS + 1];
+static bool g_HideHats[MAXPLAYERS + 1];
+static bool g_HatHooksNeeded;
+static int g_HatHookRef[2049];
 
 void WeaponsHatVisibility_OnPluginStart()
 {
@@ -36,32 +39,76 @@ void WeaponsHatVisibility_OnPluginStart()
 		}
 	}
 
-	int wearable = -1;
-	while ((wearable = FindEntityByClassname(wearable, "tf_wearable")) != -1)
-	{
-		WeaponsHatVisibility_ScheduleHook(wearable);
-	}
+	WeaponsHatVisibility_Refresh();
 }
 
 void WeaponsHatVisibility_OnClientPutInServer(int client)
 {
 	g_bHatsOff[client] = false;
 	WeaponsHatVisibility_LoadCookie(client);
+	WeaponsHatVisibility_Refresh();
 }
 
 void WeaponsHatVisibility_OnClientCookiesCached(int client)
 {
 	WeaponsHatVisibility_LoadCookie(client);
+	WeaponsHatVisibility_Refresh();
 }
 
 void WeaponsHatVisibility_OnClientDisconnect(int client)
 {
 	g_bHatsOff[client] = false;
+	// IsClientInGame can still be true during the disconnect forward.
+	WeaponsHatVisibility_Refresh(client);
+}
+
+static void WeaponsHatVisibility_Refresh(int leaving = 0)
+{
+	int mode = g_cvHatRemovalMode.IntValue;
+	bool needed = false;
+	for (int client = 1; client <= MaxClients; client++)
+	{
+		g_HideHats[client] = (mode == 1 || (mode == 2 && g_bHatsOff[client]))
+			&& client != leaving && IsClientInGame(client);
+		needed = needed || g_HideHats[client];
+	}
+	if (needed == g_HatHooksNeeded)
+		return;
+
+	g_HatHooksNeeded = needed;
+	if (!needed)
+	{
+		// SDKHooks removes destroyed entities itself. Linux retains the shared
+		// vtable hook until level shutdown, so avoid installing it at all when idle.
+		for (int i = MaxClients + 1; i < sizeof(g_HatHookRef); i++)
+		{
+			if (g_HatHookRef[i] == 0)
+				continue;
+			if (EntRefToEntIndex(g_HatHookRef[i]) == i)
+				SDKUnhook(i, SDKHook_SetTransmit, WeaponsHatVisibility_OnTransmit);
+			g_HatHookRef[i] = 0;
+		}
+		return;
+	}
+
+	int wearable = -1;
+	while ((wearable = FindEntityByClassname(wearable, "tf_wearable")) != -1)
+		WeaponsHatVisibility_ScheduleHook(wearable);
+}
+
+static void WeaponsHatVisibility_Hook(int entity)
+{
+	if (!g_HatHooksNeeded || entity <= MaxClients || entity >= sizeof(g_HatHookRef))
+		return;
+
+	int ref = EntIndexToEntRef(entity);
+	if (g_HatHookRef[entity] != ref && SDKHookEx(entity, SDKHook_SetTransmit, WeaponsHatVisibility_OnTransmit))
+		g_HatHookRef[entity] = ref;
 }
 
 void WeaponsHatVisibility_OnEntityCreated(int entity, const char[] className)
 {
-	if (StrEqual(className, "tf_wearable"))
+	if (g_HatHooksNeeded && StrEqual(className, "tf_wearable"))
 	{
 		WeaponsHatVisibility_ScheduleHook(entity);
 	}
@@ -75,6 +122,9 @@ static void WeaponsHatVisibility_ScheduleHook(int entity)
 
 public Action WeaponsHatVisibility_TimerHook(Handle timer, any entityRef)
 {
+	if (!g_HatHooksNeeded)
+		return Plugin_Stop;
+
 	int entity = EntRefToEntIndex(entityRef);
 	if (entity == INVALID_ENT_REFERENCE || !IsValidEntity(entity))
 	{
@@ -87,7 +137,7 @@ public Action WeaponsHatVisibility_TimerHook(Handle timer, any entityRef)
 		&& StrContains(model, "c_rocketboots_soldier") == -1
 		&& StrContains(model, "knife_shield") == -1)
 	{
-		SDKHook(entity, SDKHook_SetTransmit, WeaponsHatVisibility_OnTransmit);
+		WeaponsHatVisibility_Hook(entity);
 	}
 
 	return Plugin_Stop;
@@ -137,6 +187,7 @@ public Action WeaponsHatVisibility_CommandToggle(int client, int args)
 		g_bHatsOff[client] = !g_bHatsOff[client];
 	}
 
+	WeaponsHatVisibility_Refresh();
 	g_HatVisibilityCookie.Set(client, g_bHatsOff[client] ? "1" : "0");
 	CPrintToChat(client, "{axis}[HatRemoval]{default} Hats are now %s",
 		g_bHatsOff[client] ? "disabled" : "enabled");
@@ -153,6 +204,7 @@ public void WeaponsHatVisibility_OnModeChanged(ConVar convar, const char[] oldVa
 		g_cvHatRemovalMode.IntValue = mode;
 	}
 
+	WeaponsHatVisibility_Refresh();
 	switch (mode)
 	{
 		case 0:
@@ -166,13 +218,6 @@ public void WeaponsHatVisibility_OnModeChanged(ConVar convar, const char[] oldVa
 
 public Action WeaponsHatVisibility_OnTransmit(int entity, int client)
 {
-	if (!Client_IsInGame(client))
-	{
-		return Plugin_Continue;
-	}
-
-	int mode = g_cvHatRemovalMode.IntValue;
-	return mode == 0 || (mode == 2 && !g_bHatsOff[client])
-		? Plugin_Continue
-		: Plugin_Handled;
+	return client > 0 && client <= MAXPLAYERS && g_HideHats[client]
+		? Plugin_Handled : Plugin_Continue;
 }

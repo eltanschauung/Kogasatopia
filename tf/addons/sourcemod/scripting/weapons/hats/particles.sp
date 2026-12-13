@@ -5,6 +5,8 @@
 Handle g_hHatParseParticleMap;
 bool g_bHatParticleMapLoaded;
 int g_iHatParticleRef[2049];
+static int g_ParticleVisibilityTick[MAXPLAYERS + 1];
+static bool g_ParticleOwnerVisible[MAXPLAYERS + 1];
 
 #define HAT_PARTICLE_REVISION_COUNT 32
 
@@ -478,6 +480,7 @@ void CustomHats_AttachParticle(int client, int wearable, int hatIndex)
 	int point = classAssets.ownerCameraControlPoint;
 	if (point > 0 && point <= GetEntPropArraySize(particle, Prop_Send, "m_hControlPointEnts"))
 		SetEntPropEnt(particle, Prop_Send, "m_hControlPointEnts", client, point - 1);
+	g_ParticleVisibilityTick[client] = -1;
 	SDKHook(particle, SDKHook_SetTransmit, CustomHats_OnParticleTransmit);
 	ActivateEntity(particle);
 	AcceptEntityInput(particle, "Start");
@@ -486,10 +489,21 @@ void CustomHats_AttachParticle(int client, int wearable, int hatIndex)
 
 public Action CustomHats_OnParticleTransmit(int particle, int viewer)
 {
-	int owner = GetEntPropEnt(particle, Prop_Send, "m_hOwnerEntity");
-	if (!CustomHats_CanDisplayParticle(owner))
+	if (WeaponsHatVisibility_OnTransmit(particle, viewer) == Plugin_Handled)
 		return Plugin_Handled;
-	return WeaponsHatVisibility_OnTransmit(particle, viewer);
+
+	// Condition forwards run next frame. Guard the intervening snapshot,
+	// sharing one owner check across all its emitters and recipients.
+	int owner = GetEntPropEnt(particle, Prop_Send, "m_hOwnerEntity");
+	if (owner <= 0 || owner > MAXPLAYERS)
+		return Plugin_Handled;
+	int tick = GetGameTickCount();
+	if (g_ParticleVisibilityTick[owner] != tick)
+	{
+		g_ParticleOwnerVisible[owner] = CustomHats_CanDisplayParticle(owner);
+		g_ParticleVisibilityTick[owner] = tick;
+	}
+	return g_ParticleOwnerVisible[owner] ? Plugin_Continue : Plugin_Handled;
 }
 
 void CustomHats_OnConditionChanged(int client, TFCond condition)
@@ -501,6 +515,7 @@ void CustomHats_OnConditionChanged(int client, TFCond condition)
 	if (!Client_IsInGame(client))
 		return;
 	bool visible = CustomHats_CanDisplayParticle(client);
+	g_ParticleVisibilityTick[client] = -1;
 	int classIndex = view_as<int>(TF2_GetPlayerClass(client));
 	for (int i = 0; i < g_iHatCount; i++)
 	{
