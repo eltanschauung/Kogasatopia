@@ -4,6 +4,7 @@
 #include "attributes.h"
 #include <IHandleSys.h>
 #include <utlmap.h>
+extern "C" void *g_pMemAlloc;
 #include <utlstring.h>
 #include <map>
 #include <memory>
@@ -60,7 +61,28 @@ struct Container { Keys keys{emptyTemplate->MakeCopy()}; };
 
 static void *(*getSchema)();
 static bool (*initialize)(Definition *, EngineKeys *, CUtlVector<CUtlString> *);
-static int attributesOffset, namesOffset;
+// BInitAttributes builds a dense CUtlVector of pointers into the definition map.
+// Its storage belongs to tier0, not the extension's libc allocator.
+struct DefinitionIndex {
+    Definition **data;
+    int capacity, grow, count;
+    Definition **elements;
+    bool Ensure(int id) {
+        if (id < count) return true;
+        if (id >= capacity) {
+            // IMemAlloc::Realloc (slot 1), as used by BInitAttributes.
+            auto *next = weapons_services::Virtual<Definition **>(g_pMemAlloc,1,data,(id+1)*sizeof(*data));
+            if (!next) return false;
+            elements = data = next;
+            capacity = id+1;
+        }
+        while (count <= id) data[count++] = nullptr;
+        return true;
+    }
+};
+static_assert(sizeof(DefinitionIndex)==sizeof(CUtlVector<Definition *>));
+static DefinitionIndex *byId;
+static int attributesOffset, namesOffset, byIdOffset;
 static Attributes *attributes;
 static Names *names;
 static HandleType_t handleType;
@@ -87,6 +109,11 @@ static bool Refresh() {
         || std::strcmp(definition.name, "damage bonus")) return false;
     int nameIndex = currentNames->Find("damage bonus");
     if (nameIndex == currentNames->InvalidIndex() || currentNames->Element(nameIndex) != index) return false;
+    auto &ids = weapons_services::Field<DefinitionIndex>(schema, byIdOffset);
+    if (!g_pMemAlloc || !ids.data || ids.elements != ids.data || ids.grow < 0 ||
+        ids.count <= 2 || ids.count > 65536 || ids.capacity < ids.count ||
+        ids.data[2] != &definition) return false;
+    byId = &ids;
     attributes = currentAttributes;
     names = currentNames;
     return true;
@@ -162,8 +189,14 @@ static bool Inject(EngineKeys *source) {
         for (int i = 0; i < errors.Count(); ++i) g_pSM->LogError(myself, "Weapons schema engine validation: %s", errors[i].Get());
         return false;
     }
+    if (!byId->Ensure(id)) return false;
     int inserted = attributes->InsertOrReplace(id, definition);
     if (inserted == attributes->InvalidIndex()) return false;
+    // Insertion can relocate all definitions, not just the new one.
+    FOR_EACH_MAP(*attributes, i) {
+        int key = attributes->Key(i);
+        if (key >= 0 && key < byId->count) byId->data[key] = &attributes->Element(i);
+    }
     // October 2026 TF2 uses this secondary index exclusively for name lookup.
     // Remove a renamed definition's old alias before registering the new one.
     if (!previousName.empty() && stricmp(previousName.c_str(), definition.name)) {
@@ -276,6 +309,7 @@ class Schema final : public SDKExtension {
         KEY_BIND(setInt, "KeyValues::SetInt");
 #undef KEY_BIND
         bool layout = weapons_services::Offset(config, "SchemaAttributes", attributesOffset)
+            && weapons_services::Offset(config, "SchemaAttributeById", byIdOffset)
             && weapons_services::Offset(config, "SchemaAttributeNames", namesOffset);
         gameconfs->CloseGameConfigFile(config);
         if (!getSchema || !initialize || !layout || !copyKeys || !deleteKeys || !clearKeys
