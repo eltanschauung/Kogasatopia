@@ -2,6 +2,7 @@
 #pragma newdecls required
 
 #include <sourcemod>
+#include <sdktools>
 #include <clientprefs>
 #include <adt_array>
 
@@ -9,6 +10,7 @@
 
 #undef REQUIRE_PLUGIN
 #include <adminsdb_api>
+#include <filters_api>
 #include <dgm_api>
 #include <points_store_api>
 #define REQUIRE_PLUGIN
@@ -27,6 +29,8 @@
 #define VOTEMENU_MAX_EXCLUDED_GAMEMODES 16
 #define VOTEMENU_DB_CONFIG_DEFAULT "default"
 #define VOTEMENU_FREE_PLAYERCOUNT_THRESHOLD 10
+#define RENAME_COST 50
+#define RENAME_USAGE "Usage: !voterename \"clientname\" \"the rename\" (50 Gems, 80% required)"
 #define POINTS_STORE_BALANCE_TABLE "points_store_balances"
 #define VOTEMENU_SHOW_VOTES 0
 #define VOTEMENU_HIDE_VOTES 1
@@ -48,6 +52,8 @@ enum struct VoteOption
     char excludedGamemodes[VOTEMENU_EXCLUDED_GAMEMODES_MAX];
     float ratio;
     bool rigged;
+    int renameSerial;
+    char newName[32]; // TF2 MAX_PLAYER_NAME_LENGTH, including terminator
 }
 
 ArrayList g_VoteOptions = null;
@@ -91,6 +97,7 @@ public Plugin myinfo =
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int errMax)
 {
     MarkNativeAsOptional("AdminsDB_GetClientWhitelistLevel");
+    MarkNativeAsOptional("Filters_GetChatName");
     MarkNativeAsOptional("PointsStore_AreBonusPointsLoaded");
     MarkNativeAsOptional("PointsStore_GetBonusPoints");
     MarkNativeAsOptional("PointsStore_SpendBonusPoints");
@@ -103,8 +110,10 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int errMax)
 
 public void OnPluginStart()
 {
+    LoadTranslations("common.phrases");
     RegConsoleCmd("sm_votemenu", Command_VoteMenu, "Open the vote menu");
     RegConsoleCmd("sm_vm", Command_VoteMenu, "Open the vote menu");
+    RegConsoleCmd("sm_voterename", Command_VoteRename, RENAME_USAGE);
     RegConsoleCmd("sm_novote", Command_NoVotes, "Toggle Votemenu vote visibility");
     RegConsoleCmd("sm_novotes", Command_NoVotes, "Toggle Votemenu vote visibility");
     AddCommandListener(CommandListener_VoteMenuAlias, "votemenu");
@@ -171,12 +180,6 @@ public Action Command_VoteMenu(int client, int args)
         return Plugin_Handled;
     }
 
-    if (g_VoteOptions.Length == 0)
-    {
-        CPrintToChat(client, "{red}[Vote]{default} No vote options are configured.");
-        return Plugin_Handled;
-    }
-
     Menu menu = new Menu(VoteMenuHandler);
     char title[128];
     FormatVoteMenuTitle(client, title, sizeof(title));
@@ -184,7 +187,6 @@ public Action Command_VoteMenu(int client, int args)
     char label[256];
     char gamemodeKey[VOTEMENU_GAMEMODE_KEY_MAX];
     GetCurrentGamemodeKey(gamemodeKey, sizeof(gamemodeKey));
-    int availableOptions = 0;
     VoteOption opt;
     for (int i = 0; i < g_VoteOptions.Length; i++)
     {
@@ -221,15 +223,9 @@ public Action Command_VoteMenu(int client, int args)
         }
 
         menu.AddItem(opt.id, label, drawStyle);
-        availableOptions++;
     }
 
-    if (availableOptions == 0)
-    {
-        delete menu;
-        CPrintToChat(client, "{red}[Vote]{default} No vote options are available for this game mode.");
-        return Plugin_Handled;
-    }
+    menu.AddItem("voterename", "Vote Rename (50 Gems) - command usage");
 
     menu.ExitButton = true;
     menu.Display(client, MENU_TIME_FOREVER);
@@ -304,6 +300,11 @@ public int VoteMenuHandler(Menu menu, MenuAction action, int param1, int param2)
     {
         char itemId[64];
         menu.GetItem(param2, itemId, sizeof(itemId));
+        if (StrEqual(itemId, "voterename"))
+        {
+            CPrintToChat(param1, "{gold}[Vote]{default} %s", RENAME_USAGE);
+            return 0;
+        }
         int index = FindVoteIndex(itemId);
         if (index == -1)
         {
@@ -351,6 +352,91 @@ public Action CommandListener_VoteOption(int client, const char[] command, int a
     return Plugin_Continue;
 }
 
+static bool RenameNameTaken(const char[] proposed)
+{
+    char existing[MAX_NAME_LENGTH];
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (IsClientInGame(i) && GetClientName(i, existing, sizeof(existing)) && StrEqual(existing, proposed, false))
+            return true;
+    }
+    return false;
+}
+
+public Action Command_VoteRename(int client, int args)
+{
+    if (client <= 0 || !IsClientInGame(client))
+        return Plugin_Handled;
+    if (args != 2)
+    {
+        CPrintToChat(client, "{gold}[Vote]{default} %s", RENAME_USAGE);
+        return Plugin_Handled;
+    }
+
+    char query[MAX_NAME_LENGTH], proposed[MAX_NAME_LENGTH];
+    GetCmdArg(1, query, sizeof(query));
+    GetCmdArg(2, proposed, sizeof(proposed));
+    TrimString(proposed);
+    int target = FindTarget(client, query, true, true);
+    if (target < 1)
+        return Plugin_Handled;
+
+    VoteOption option;
+    if (!proposed[0] || strlen(proposed) >= sizeof(option.newName)
+        || StrContains(proposed, "{") != -1 || StrContains(proposed, "}") != -1
+        || StrContains(proposed, "%") != -1 || proposed[0] == '#')
+    {
+        CPrintToChat(client, "{red}[Vote]{default} Use a plain name of 1-31 bytes without color or format codes.");
+        return Plugin_Handled;
+    }
+    for (int i = 0; proposed[i]; i++)
+    {
+        if ((proposed[i] & 0xff) < 32 || proposed[i] == 127)
+            return Plugin_Handled;
+    }
+    if (RenameNameTaken(proposed))
+    {
+        CPrintToChat(client, "{red}[Vote]{default} That name is already in use.");
+        return Plugin_Handled;
+    }
+
+    strcopy(option.id, sizeof(option.id), "voterename");
+    Format(option.name, sizeof(option.name), "Rename %N to %s?", target, proposed);
+    Format(option.message, sizeof(option.message), "has called a vote to rename %N to %s!", target, proposed);
+    option.ratio = 0.8;
+    option.renameSerial = GetClientSerial(target);
+    strcopy(option.newName, sizeof(option.newName), proposed);
+    TryStartVote(client, option);
+    return Plugin_Handled;
+}
+
+static void RenameChatName(int client, char[] buffer, int size, bool compact = false)
+{
+    if (compact || GetFeatureStatus(FeatureType_Native, "Filters_GetChatName") != FeatureStatus_Available
+        || !Filters_GetChatName(client, buffer, size) || !buffer[0])
+        Format(buffer, size, "{teamcolor}%N", client);
+
+    // SayText2 has only one author. Resolve both team colors independently.
+    char color[12];
+    Format(color, sizeof(color), "\x07%06X", CGetTeamColor(client));
+    ReplaceString(buffer, size, "{teamcolor}", color, false);
+    CReplaceColorCodes(buffer, 0, false, size);
+}
+
+static void AnnounceRename(int initiator, int target)
+{
+    char caller[256], victim[256];
+    RenameChatName(initiator, caller, sizeof(caller));
+    RenameChatName(target, victim, sizeof(victim));
+    // Gradients can exceed the chat packet budget.
+    if (strlen(caller) + strlen(victim) > 172)
+    {
+        RenameChatName(initiator, caller, sizeof(caller), true);
+        RenameChatName(target, victim, sizeof(victim), true);
+    }
+    CPrintToChatAll("%s{default} has called a vote to rename %s{default} to {gold}%s{default}!", caller, victim, g_CurrentVote.newName);
+}
+
 static bool TryStartVoteOption(int client, int index)
 {
     if (client <= 0 || !IsClientInGame(client) || index < 0 || index >= g_VoteOptions.Length)
@@ -358,6 +444,13 @@ static bool TryStartVoteOption(int client, int index)
         return false;
     }
 
+    VoteOption option;
+    g_VoteOptions.GetArray(index, option);
+    return TryStartVote(client, option);
+}
+
+static bool TryStartVote(int client, const VoteOption option)
+{
     if (AreVoteMenuAdminsRequired() && !IsVoteMenuAdmin(client))
     {
         CPrintToChat(client, "{red}[Vote]{default} You do not have access to the vote menu.");
@@ -371,8 +464,6 @@ static bool TryStartVoteOption(int client, int index)
         return false;
     }
 
-    VoteOption option;
-    g_VoteOptions.GetArray(index, option);
     char gamemodeKey[VOTEMENU_GAMEMODE_KEY_MAX];
     GetCurrentGamemodeKey(gamemodeKey, sizeof(gamemodeKey));
     if (IsGamemodeExcluded(option.excludedGamemodes, gamemodeKey))
@@ -394,7 +485,7 @@ static bool TryStartVoteOption(int client, int index)
         return false;
     }
 
-    if (!PrepareVoteMenuCharge(client))
+    if (!PrepareVoteMenuCharge(client, option.renameSerial ? RENAME_COST : 0))
     {
         return false;
     }
@@ -667,16 +758,21 @@ static void FormatVoteMenuTitle(int client, char[] title, int maxlen)
     Format(title, maxlen, "Start a vote (%d %s)", GetVoteMenuCost(), currency);
 }
 
-static bool PrepareVoteMenuCharge(int client)
+static bool PrepareVoteMenuCharge(int client, int fixedCost)
 {
     ClearPendingVoteCharge();
 
-    if (!IsVoteMenuShopEnabled(client))
+    if (!fixedCost && !IsVoteMenuShopEnabled(client))
     {
         return true;
     }
 
-    int cost = GetVoteMenuCost();
+    if (!IsPointsStoreAvailable())
+    {
+        CPrintToChat(client, "{red}[Vote]{default} Vote payments are unavailable.");
+        return false;
+    }
+    int cost = fixedCost ? fixedCost : GetVoteMenuCost();
     if (!Db_IsReady(g_Database, g_DatabaseReady))
     {
         CPrintToChat(client, "{red}[Vote]{default} Vote payments are not ready yet.");
@@ -807,7 +903,10 @@ static bool StartYesNoVote(int initiator)
     }
 
     Format(startMsg, sizeof(startMsg), "%s {default}%s Required: {gold}%d%%{default}", announcer, detail, GetVoteRequiredPercent(g_CurrentVote.ratio));
-    CPrintToChatAll("%s", startMsg);
+    if (g_CurrentVote.renameSerial)
+        AnnounceRename(initiator, GetClientFromSerial(g_CurrentVote.renameSerial));
+    else
+        CPrintToChatAll("%s", startMsg);
     LogVoteMenuVoteStarted(initiator, detail);
 
     if (recipientCount == 0)
@@ -827,7 +926,10 @@ static bool StartYesNoVote(int initiator)
     {
         strcopy(title, sizeof(title), detail);
     }
-    vote.SetTitle("Vote: %s", title);
+    if (g_CurrentVote.renameSerial)
+        vote.SetTitle("Vote: %s\n80%% required", title);
+    else
+        vote.SetTitle("Vote: %s", title);
     vote.AddItem("yes", "Yes");
     vote.AddItem("no", "No");
     vote.ExitButton = false;
@@ -972,6 +1074,19 @@ static void GetWeightedVoteTotals(int &yesVotes, int &noVotes, int &totalVotes)
 
 static void ResolveCurrentWeightedVote()
 {
+    if (g_CurrentVote.renameSerial)
+    {
+        int target = GetClientFromSerial(g_CurrentVote.renameSerial);
+        int caller = GetClientOfUserId(g_PendingChargeUserId);
+        if (target <= 0 || !IsClientInGame(target) || caller <= 0 || !IsClientInGame(caller)
+            || !IsPendingChargeClient(caller) || !IsPointsStoreAvailable() || RenameNameTaken(g_CurrentVote.newName))
+        {
+            CPrintToChatAll("{red}[Vote]{default} Rename vote cancelled. No gems charged.");
+            ClearPendingVoteCharge();
+            ClearCurrentVoteInitiator();
+            return;
+        }
+    }
     int yesVotes = 0;
     int noVotes = 0;
     int totalVotes = 0;
@@ -1267,6 +1382,14 @@ static int GetVoteRequiredPercent(float ratio)
 
 static void ExecuteVoteOutcome(bool passed)
 {
+    if (g_CurrentVote.renameSerial)
+    {
+        int target = GetClientFromSerial(g_CurrentVote.renameSerial);
+        if (passed && target > 0 && IsClientInGame(target))
+            SetClientName(target, g_CurrentVote.newName);
+        ClearCurrentVoteInitiator();
+        return;
+    }
     char script[128];
     if (passed)
     {
