@@ -5,6 +5,9 @@
 
 #include <sourcemod>
 
+/** A personal countdown threshold (3, 2, 1), or 0 on confirmed respawn. */
+forward void SaySounds_OnRespawnCue(int client, int seconds);
+
 /**
  * Returns whether a client currently has say sounds enabled.
  *

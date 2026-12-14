@@ -62,6 +62,7 @@ public Action Timer_MonitorCountdowns(Handle timer)
     MonitorRoundStartSirenTransition();
     if (timer == g_hCountdownMonitorTimer) MonitorSetupCountdown();
     if (timer == g_hCountdownMonitorTimer) MonitorLiveRoundCountdown();
+    if (timer == g_hCountdownMonitorTimer) MonitorRespawnCountdowns();
     if (timer == g_hCountdownMonitorTimer) MonitorControlPointUnlockCountdowns();
 
     g_CountdownExecutingTimer = null;

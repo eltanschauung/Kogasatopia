@@ -89,6 +89,7 @@ public void OnPluginStart()
     AddCommandListener(ChatCommandListener, "say");
     AddCommandListener(ChatCommandListener, "say_team");
     HookEvent("player_death", Event_PlayerDeathPost, EventHookMode_Post);
+    RespawnCountdown_Init();
     HookEvent("teamplay_broadcast_audio", Event_BroadcastAudio, EventHookMode_Pre);
     HookEvent("teamplay_point_startcapture", Event_PointStartCapture, EventHookMode_Post);
     HookEvent("teamplay_point_unlocked", Event_PointUnlocked, EventHookMode_Post);
@@ -261,6 +262,7 @@ public void OnClientCookiesCached(int client)
 
 public void OnClientDisconnect(int client)
 {
+    RespawnCountdown_Clear(client);
     SaveVolumePreference(client);
     SaveDeathSoundPreference(client);
     SaveKillSoundPreference(client);
@@ -283,6 +285,7 @@ public void OnConfigsExecuted()
 
 public void OnMapStart()
 {
+    RespawnCountdown_Reset();
     Countdown_ResetMapReferences();
     g_bSirenFallbackPlayedThisRound = false;
     g_bHudSetupSirenTimerSeenThisMap = false;

@@ -67,6 +67,8 @@ enum AnnouncerConfigMode
     AnnouncerConfig_MedicDrops,
     AnnouncerConfig_Airshots,
     AnnouncerConfig_MeleeKills,
+    AnnouncerConfig_RespawnCountdown,
+    AnnouncerConfig_RespawnSound,
     AnnouncerConfig_UberTeam,
     AnnouncerConfig_UberEnemy,
     AnnouncerConfig_UberYou
@@ -94,6 +96,8 @@ StringMap g_ShutdownTheirsSoundMap = null;
 StringMap g_MedicDropSoundMap = null;
 StringMap g_AirshotSoundMap = null;
 StringMap g_MeleeKillSoundMap = null;
+char g_RespawnCountdown[ANNOUNCER_MAX_COMMAND_NAME];
+char g_RespawnSound[ANNOUNCER_MAX_COMMAND_NAME];
 StringMap g_UberSoundMaps[3]; // teammate, enemy, self/patient
 AnnouncerConfigMode g_ConfigMode = AnnouncerConfig_None;
 int g_ConfigDepth = 0;
@@ -407,6 +411,37 @@ public APLRes AskPluginLoad2(Handle self, bool late, char[] error, int err_max)
     return APLRes_Success;
 }
 
+public void SaySounds_OnRespawnCue(int client, int seconds)
+{
+    if (!IsHumanAnnouncerClient(client) || !AreClientCookiesCached(client)
+        || !CanInspectSaySoundGroups()
+        || GetFeatureStatus(FeatureType_Native, ANNOUNCER_SOUND_NATIVE) != FeatureStatus_Available)
+        return;
+
+    char command[ANNOUNCER_MAX_COMMAND_NAME];
+    strcopy(command, sizeof(command), seconds == 0 ? g_RespawnSound : g_RespawnCountdown);
+    char group[ANNOUNCER_MAX_GROUP_NAME];
+    // API playback bypasses payment, so enforce ownership before requesting it.
+    if (GetOwnedRespawnGroup(client, command, group, sizeof(group)) && !IsAnnouncerGroupDisabled(client, group))
+        SaySounds_PlayCommand(client, command, false);
+}
+
+static bool GetOwnedRespawnGroup(int client, const char[] command, char[] group, int size)
+{
+    return command[0] && SaySounds_IsCommandPaid(command)
+        && SaySounds_GetCommandGroup(command, group, size)
+        && SaySounds_CanClientUseCommand(client, command);
+}
+
+static void AddRespawnAnnouncerGroups(int client, ArrayList groups)
+{
+    char group[ANNOUNCER_MAX_GROUP_NAME];
+    if (GetOwnedRespawnGroup(client, g_RespawnCountdown, group, sizeof(group)))
+        AddUniqueAnnouncerGroup(groups, group);
+    if (GetOwnedRespawnGroup(client, g_RespawnSound, group, sizeof(group)))
+        AddUniqueAnnouncerGroup(groups, group);
+}
+
 public int Native_PlayAirshot(Handle plugin, int numParams)
 {
     int attacker = GetNativeCell(1);
@@ -490,6 +525,7 @@ public int Native_IsAnnouncerGroupEnabled(Handle plugin, int numParams)
     AddPurchasedAnnouncerGroupsFromMap(client, groups, g_MedicDropSoundMap);
     AddPurchasedAnnouncerGroupsFromMap(client, groups, g_AirshotSoundMap);
     AddPurchasedAnnouncerGroupsFromMap(client, groups, g_MeleeKillSoundMap);
+    AddRespawnAnnouncerGroups(client, groups);
     for(int i=0;i<sizeof(g_UberSoundMaps);i++)AddPurchasedAnnouncerGroupsFromMap(client,groups,g_UberSoundMaps[i]);
 
     bool enabled = false;
@@ -541,6 +577,7 @@ void ShowAnnouncerGroupsMenu(int client)
     AddPurchasedAnnouncerGroupsFromMap(client, groups, g_MedicDropSoundMap);
     AddPurchasedAnnouncerGroupsFromMap(client, groups, g_AirshotSoundMap);
     AddPurchasedAnnouncerGroupsFromMap(client, groups, g_MeleeKillSoundMap);
+    AddRespawnAnnouncerGroups(client, groups);
     for(int i=0;i<sizeof(g_UberSoundMaps);i++)AddPurchasedAnnouncerGroupsFromMap(client,groups,g_UberSoundMaps[i]);
 
     if (groups.Length == 0)
@@ -1200,6 +1237,8 @@ bool Announcer_ShouldPlaySound(bool playSound)
 
 void LoadAnnouncerConfig()
 {
+    g_RespawnCountdown[0] = '\0';
+    g_RespawnSound[0] = '\0';
     if (g_KillstreakSoundMap == null)
     {
         g_KillstreakSoundMap = new StringMap();
@@ -1312,6 +1351,10 @@ public SMCResult AnnouncerConfig_EnterSection(SMCParser parser, const char[] nam
         {
             g_ConfigMode = AnnouncerConfig_MeleeKills;
         }
+        else if (StrEqual(sectionName, "respawn_countdown"))
+            g_ConfigMode = AnnouncerConfig_RespawnCountdown;
+        else if (StrEqual(sectionName, "respawn_sound"))
+            g_ConfigMode = AnnouncerConfig_RespawnSound;
         else if(StrEqual(sectionName,"uber_team"))g_ConfigMode=AnnouncerConfig_UberTeam;
         else if(StrEqual(sectionName,"uber_enemy"))g_ConfigMode=AnnouncerConfig_UberEnemy;
         else if(StrEqual(sectionName,"uber_you"))g_ConfigMode=AnnouncerConfig_UberYou;
@@ -1364,6 +1407,18 @@ public SMCResult AnnouncerConfig_KeyValue(SMCParser parser, const char[] key, co
             StringMap map = g_ConfigMode == AnnouncerConfig_ShutdownYours
                 ? g_ShutdownSoundMap : g_ShutdownTheirsSoundMap;
             AddAnnouncerSoundCommand(map, g_ConfigDepth == 3 ? g_ConfigLevel : 0, commandName);
+        }
+        return SMCParse_Continue;
+    }
+
+    if (g_ConfigMode == AnnouncerConfig_RespawnCountdown || g_ConfigMode == AnnouncerConfig_RespawnSound)
+    {
+        if (g_ConfigDepth == 2)
+        {
+            if (g_ConfigMode == AnnouncerConfig_RespawnCountdown)
+                GetConfigCommandName(key, value, g_RespawnCountdown, sizeof(g_RespawnCountdown));
+            else
+                GetConfigCommandName(key, value, g_RespawnSound, sizeof(g_RespawnSound));
         }
         return SMCParse_Continue;
     }

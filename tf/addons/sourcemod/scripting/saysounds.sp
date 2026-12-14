@@ -5,10 +5,8 @@
 #include <clientprefs>
 #include <textparse>
 #include <morecolors>
-#include <sdktools_sound>
-#include <sdktools_stringtables>
-#include <sdktools_functions>
-#include <sdktools_gamerules>
+#include <sdktools>
+#include <tf2_stocks>
 
 #undef REQUIRE_PLUGIN
 #include <tf_custom_attributes>
@@ -197,6 +195,7 @@ const int MAX_SOUND_OPTIONS = 16;
 #include "saysounds/lifecycle.sp"
 #include "saysounds/announcer_replacements.sp"
 #include "saysounds/countdown_replacements.sp"
+#include "saysounds/respawn_countdown.sp"
 #include "saysounds/siren_round_fallback.sp"
 #include "saysounds/chat_commands.sp"
 #include "saysounds/config.sp"

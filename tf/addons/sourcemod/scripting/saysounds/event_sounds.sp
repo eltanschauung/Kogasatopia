@@ -122,6 +122,8 @@ void SaveKillSoundPreference(int client)
 public void Event_PlayerDeathPost(Event event, const char[] name, bool dontBroadcast)
 {
     int victim = GetClientOfUserId(event.GetInt("userid"));
+    if (victim && !(event.GetInt("death_flags") & TF_DEATHFLAG_DEADRINGER))
+        RespawnCountdown_Arm(victim);
     int attacker = GetClientOfUserId(event.GetInt("attacker"));
     DeathEventSaySound deathSound, killSound, weaponSound;
     bool explicitDeathPreference;
