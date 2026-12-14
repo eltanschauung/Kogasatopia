@@ -4,7 +4,7 @@
 #include "new_engi_buildings/engipads.inc"
 #include "new_engi_buildings/amplifier.inc"
 
-#define NEW_ENGI_BUILDINGS_VERSION "1.1.0"
+#define NEW_ENGI_BUILDINGS_VERSION "1.1.1"
 
 public Plugin myinfo =
 {

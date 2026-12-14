@@ -64,9 +64,7 @@ enum AmplifierExplosionMode
 static const char g_AmplifierModelExtensions[][] =
 {
     ".mdl",
-    ".dx80.vtx",
     ".dx90.vtx",
-    ".sw.vtx",
     ".vvd",
     ".phy"
 };
