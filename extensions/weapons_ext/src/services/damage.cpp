@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Based on nosoop's SM-TFOnTakeDamage 1.3.3. Native hook owner; no provider plugin.
 #include "engine.h"
-#include "damage_info.h"
+#include "attributes.h"
+#include "hit_attributes.h"
+#include <icvar.h>
 #include <CDetour/detours.h>
 #include <igameevents.h>
 #include <cstddef>
@@ -9,9 +11,25 @@
 
 // Shared SDKTools dependency already owned by the merged TF2Tools module.
 extern SourceMod::ISDKTools *g_pSDKTools;
+extern ICvar *icvar;
 
 namespace weapons_services { namespace {
 IGameConfig *config;
+CDetour *hitDetour;
+ServerClass *flameClass;
+int pendingAmmo,primaryAmmo,weaponOwner;
+using GiveAmmo=int (*)(CBaseEntity *,int,int,bool,int);
+GiveAmmo giveAmmo;
+
+bool LookupCrit(uint32_t handle,float &multiplier) {
+    auto *weapon=gamehelpers->ReferenceToEntity(static_cast<cell_t>(handle|0x80000000u));
+    if(!weapon) return false;
+    // A full SigMod install may own this hook. Don't retain unloadable ConVars.
+    auto *sig=icvar->FindVar("sig_attr_custom");
+    if(sig && sig->GetBool()) return false;
+    multiplier=CritDamageMultiplier(weapon);
+    return true;
+}
 CDetour *damageDetour,*aliveDetour,*rulesDetour,*buildingDetour,*critSetterDetour;
 IForward *damageForward,*postForward,*rulesForward,*buildingForward;
 IGameEventManager2 *events;
@@ -87,6 +105,28 @@ void ClassifyBuilding(CBaseEntity *building,DamageInfo &scratch) {
 }
 }
 using weapons_services::DamageInfo;
+DETOUR_DECL_MEMBER3(Weapons_OnHit,void,CBaseEntity *,victim,CBaseEntity *,attacker,const DamageInfo &,info) {
+    using namespace weapons_services;
+    auto *weapon=reinterpret_cast<CBaseEntity *>(this);
+    auto *net=reinterpret_cast<IServerUnknown *>(weapon)->GetNetworkable();
+    if(!attacker || !net || net->GetServerClass()!=flameClass)
+        return DETOUR_MEMBER_CALL(Weapons_OnHit)(victim,attacker,info);
+
+    const auto ref=gamehelpers->EntityToReference(weapon);
+    const auto player=gamehelpers->EntityToReference(attacker);
+    const int before=Field<int>(weapon,pendingAmmo);
+    DETOUR_MEMBER_CALL(Weapons_OnHit)(victim,attacker,info);
+    if(gamehelpers->ReferenceToEntity(ref)!=weapon) return;
+
+    // Flame ticks bypass RemoveProjectileAmmo. Use only Valve's new credit,
+    // never recompute eligibility, percentage or truncation from damage.
+    int amount=TakeRefund(Field<int>(weapon,pendingAmmo),before);
+    if(!amount || classificationProbe.Matches(info,victim) ||
+        gamehelpers->ReferenceToEntity(player)!=attacker ||
+        Field<uint32_t>(weapon,weaponOwner)!=uint32_t(reinterpret_cast<IHandleEntity *>(attacker)->GetRefEHandle().ToInt())) return;
+    int ammo=Field<int>(weapon,primaryAmmo);
+    if(ammo>0) giveAmmo(attacker,amount,ammo,false,0);
+}
 DETOUR_DECL_MEMBER1(Weapons_SetCritType,void,int,requested) {
     // One shared native observer, no per-hit patching or SourcePawn dispatch.
     // Outside the exact building scratch scope this is a pointer check only.
@@ -118,7 +158,9 @@ DETOUR_DECL_MEMBER1(Weapons_PlayerDamageAlive,int,const DamageInfo &,info) {
 }
 DETOUR_DECL_MEMBER3(Weapons_ModifyDamageRules,bool,DamageInfo &,info,CBaseEntity *,victim,bool,allowDamage) {
     bool result=DETOUR_MEMBER_CALL(Weapons_ModifyDamageRules)(info,victim,allowDamage);
-    if(result && !weapons_services::classificationProbe.Matches(info,victim))
+    if(weapons_services::classificationProbe.Matches(info,victim)) return result;
+    weapons_services::ApplyCritDamage(info,weapons_services::LookupCrit);
+    if(result)
         weapons_services::Forward(weapons_services::rulesForward,weapons_services::Index(victim),info);
     return result;
 }
@@ -145,6 +187,17 @@ public:
         rulesForward=forwards->CreateForward("Weapons_OnTakeDamageModifyRules",ET_Event,10,nullptr,Param_Cell,Param_CellByRef,Param_CellByRef,Param_FloatByRef,Param_CellByRef,Param_CellByRef,Param_Array,Param_Array,Param_Cell,Param_CellByRef);
         buildingForward=forwards->CreateForward("Weapons_OnBuildingTakeDamage",ET_Event,8,nullptr,Param_Cell,Param_Cell,Param_Cell,Param_FloatByRef,Param_Cell,Param_Cell,Param_Cell,Param_Cell);
         CDetourManager::Init(g_pSM->GetScriptingEngine(),config);
+        flameClass=gamehelpers->FindServerClass("CTFFlameThrower");
+        primaryAmmo=SendOffset("CTFFlameThrower","m_iPrimaryAmmoType");
+        weaponOwner=SendOffset("CTFFlameThrower","m_hOwner");
+        giveAmmo=Symbol<GiveAmmo>(config,"CTFPlayer::GiveAmmoWithSource");
+        constexpr auto onHit="CTFWeaponBase::ApplyOnHitAttributes";
+        if(flameClass && primaryAmmo>0 && weaponOwner>0 && giveAmmo &&
+            Offset(config,"CTFWeaponBase::m_iAmmoToAdd",pendingAmmo) &&
+            ValidAmmoAccumulator(Symbol<const uint8_t *>(config,onHit),pendingAmmo))
+            hitDetour=DETOUR_CREATE_MEMBER(Weapons_OnHit,onHit);
+        if(!hitDetour)
+            g_pSM->LogError(myself,"Flamethrower refunds disabled: verify ApplyOnHitAttributes, m_iAmmoToAdd, ammo bindings and sendprops");
         damageDetour=DETOUR_CREATE_MEMBER(Weapons_PlayerDamage,"CTFPlayer::OnTakeDamage()");
         aliveDetour=DETOUR_CREATE_MEMBER(Weapons_PlayerDamageAlive,"CTFPlayer::OnTakeDamage_Alive()");
         rulesDetour=DETOUR_CREATE_MEMBER(Weapons_ModifyDamageRules,"CTFGameRules::ApplyOnDamageModifyRules()");
@@ -152,6 +205,7 @@ public:
         critSetterDetour=DETOUR_CREATE_MEMBER(Weapons_SetCritType,"CTakeDamageInfo::SetCritType()");
         if(!damageDetour || !aliveDetour || !rulesDetour || !buildingDetour || !critSetterDetour) { std::snprintf(error,length,"Weapons damage detour creation failed"); return false; }
         critSetterDetour->EnableDetour();
+        if(hitDetour) hitDetour->EnableDetour();
         damageDetour->EnableDetour(); aliveDetour->EnableDetour(); rulesDetour->EnableDetour();
         buildingDetour->EnableDetour();
         SH_ADD_HOOK(IGameEventManager2,FireEvent,events,SH_MEMBER(this,&Damage::FireEvent),false); eventHook=true;
@@ -159,7 +213,7 @@ public:
     }
     void SDK_OnUnload() override {
         if(eventHook) { SH_REMOVE_HOOK(IGameEventManager2,FireEvent,events,SH_MEMBER(this,&Damage::FireEvent),false); eventHook=false; }
-        for(CDetour **hook:{&buildingDetour,&rulesDetour,&aliveDetour,&damageDetour,&critSetterDetour}) if(*hook) { (*hook)->Destroy(); *hook=nullptr; }
+        for(CDetour **hook:{&hitDetour,&buildingDetour,&rulesDetour,&aliveDetour,&damageDetour,&critSetterDetour}) if(*hook) { (*hook)->Destroy(); *hook=nullptr; }
         for(IForward **forward:{&buildingForward,&rulesForward,&postForward,&damageForward}) if(*forward) { forwards->ReleaseForward(*forward); *forward=nullptr; }
         if(config) { gameconfs->CloseGameConfigFile(config); config=nullptr; }
         critContext=-1;

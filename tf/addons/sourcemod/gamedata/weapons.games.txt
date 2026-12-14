@@ -419,6 +419,11 @@
                 "library" "server"
                 "linux" "@_ZL24g_LagCompensationManager"
             }
+            "CTFWeaponBase::ApplyOnHitAttributes"
+            {
+                "library" "server"
+                "linux" "@_ZN13CTFWeaponBase20ApplyOnHitAttributesEP11CBaseEntityP9CTFPlayerRK15CTakeDamageInfo"
+            }
             "CTFGameRules::ApplyOnDamageModifyRules()"
             {
                 "library" "server"
@@ -541,6 +546,10 @@
         }
         "Offsets"
         {
+            "CTFWeaponBase::m_iAmmoToAdd"
+            {
+                "linux" "1952"
+            }
             "CTFPlayerShared::m_flAfterburnDuration"
             {
                 "linux" "516"

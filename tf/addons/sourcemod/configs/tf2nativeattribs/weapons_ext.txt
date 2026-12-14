@@ -1,0 +1,13 @@
+"attributes"
+{
+    "4421"
+    {
+        "name" "mult crit dmg"
+        "attribute_class" "mult_crit_dmg"
+        "description_string" "(+-)%p% critical damage"
+        "description_format" "value_is_percentage"
+        "hidden" "0"
+        "effect_type" "positive"
+        "stored_as_integer" "0"
+    }
+}

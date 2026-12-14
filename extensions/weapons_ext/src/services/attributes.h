@@ -2,6 +2,7 @@
 #pragma once
 #include "engine.h"
 namespace weapons_services {
+float CritDamageMultiplier(CBaseEntity *weapon);
 bool SetAttribute(CBaseEntity *entity, int definition, float value);
 void InvalidateAttributeDefinitions();
 }

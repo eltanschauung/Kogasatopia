@@ -303,6 +303,9 @@ public:
     }
 } module;
 }
+float CritDamageMultiplier(CBaseEntity *weapon) {
+    return hookFloat(1.0f,"mult_crit_dmg",weapon,nullptr,true);
+}
 bool SetAttribute(CBaseEntity *entity,int definition,float value) {
     void *list=attributeList.Member(entity),*def=Definition(definition);
     if(!list || !def) return false;
