@@ -127,7 +127,6 @@ public void OnPluginEnd()
     CancelRoundStartSirenTimers();
     ResetRoundStartSirenRoundFallback();
     RestoreTrackedSetupAutoCountdown();
-    RestoreTrackedLiveAutoCountdown();
     if (gNormalSoundHookAdded)
     {
         RemoveNormalSoundHook(AnnouncementReplacement_NormalSoundHook);

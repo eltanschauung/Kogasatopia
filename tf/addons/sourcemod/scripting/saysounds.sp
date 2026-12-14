@@ -69,7 +69,7 @@ public Plugin myinfo =
     name = "saysounds",
     author = "Hombre",
     description = "Chat-triggered say sounds with opt-out and volume features",
-    version = "2.1.3",
+    version = "2.1.4",
     url = "https://kogasa.tf"
 };
 
@@ -152,11 +152,6 @@ int g_iSaySoundStatsCounter = 0;
 int g_iTrackedSetupCountdownTimerRef = INVALID_ENT_REFERENCE;
 int g_iSetupCountdownArmedMask = 0;
 float g_fLastSetupCountdownRemaining = -1.0;
-int g_iTrackedLiveCountdownTimerRef = INVALID_ENT_REFERENCE;
-int g_iLiveCountdownArmedMask = 0;
-float g_fLastLiveCountdownRemaining = -1.0;
-bool g_bTrackedLiveAutoCountdownOriginal = false;
-bool g_bTrackedLiveAutoCountdownSuppressed = false;
 float g_fTrackedControlPointUnlockTime[MAX_TRACKED_CONTROL_POINTS];
 int g_iControlPointUnlockArmedMask[MAX_TRACKED_CONTROL_POINTS];
 float g_fLastControlPointUnlockEvent[MAX_TRACKED_CONTROL_POINTS];

@@ -15,6 +15,21 @@ static const char gStockControlPointEnabledSounds[][] =
 };
 static const int gCountdownSeconds[] = { 5, 4, 3, 2, 1 };
 
+// KOTH has two persistent clocks. Capturing the point pauses one and
+// resumes the other without selecting a timer in the objective resource.
+enum struct LiveCountdown
+{
+    int reference;
+    int armedMask;
+    int length;
+    float lastRemaining;
+    bool suppressed;
+}
+
+LiveCountdown g_HudCountdown;
+LiveCountdown g_RedCountdown;
+LiveCountdown g_BlueCountdown;
+
 // Only stable singleton identities survive a monitor pass. Always re-read HUD
 // selection, timer state, deadlines and waiting-for-players state.
 bool g_CountdownMonitorActive;
@@ -247,44 +262,104 @@ static void MonitorLiveRoundCountdown()
         ResetLiveCountdownTracking();
         return;
     }
-    int timerEntity = FindActiveLiveCountdownTimer();
-    if (timerEntity == -1)
+
+    int rules = Countdown_FindSingleton("tf_gamerules", g_CountdownRulesRef);
+    if (rules > MaxClients && GameRules_GetProp("m_bPlayingKoth", 1) != 0)
     {
-        ResetLiveCountdownTracking();
+        ResetLiveTimer(g_HudCountdown);
+        int red = GameRules_GetPropEnt("m_hRedKothTimer");
+        int blue = GameRules_GetPropEnt("m_hBlueKothTimer");
+        // Release stale owners before either slot takes a new timer.
+        if (EntRefToEntIndex(g_RedCountdown.reference) != red) ResetLiveTimer(g_RedCountdown);
+        if (EntRefToEntIndex(g_BlueCountdown.reference) != blue || red == blue) ResetLiveTimer(g_BlueCountdown);
+
+        MonitorLiveTimer(g_RedCountdown, red, true);
+        // Sound hooks can synchronously cancel the monitor or remove entities.
+        if (g_CountdownExecutingTimer != g_hCountdownMonitorTimer) return;
+        blue = GameRules_GetPropEnt("m_hBlueKothTimer");
+        if (blue != red) MonitorLiveTimer(g_BlueCountdown, blue, true);
+        else ResetLiveTimer(g_BlueCountdown);
         return;
     }
+
+    ResetLiveTimer(g_RedCountdown);
+    ResetLiveTimer(g_BlueCountdown);
+    MonitorLiveTimer(g_HudCountdown, FindActiveHudRoundTimer(), false);
+}
+
+static void MonitorLiveTimer(LiveCountdown clock, int timerEntity, bool koth)
+{
+    if (!IsRoundTimerEntity(timerEntity)
+        || GetEntProp(timerEntity, Prop_Send, "m_nState") != ROUND_TIMER_STATE_NORMAL
+        || GetCountdownTimerBool(timerEntity, "m_bIsDisabled"))
+    {
+        ResetLiveTimer(clock);
+        return;
+    }
+
     float remaining = GetRoundTimerRemaining(timerEntity);
     if (remaining < 0.0)
     {
-        ResetLiveCountdownTracking();
+        ResetLiveTimer(clock);
         return;
     }
-    int timerRef = EntIndexToEntRef(timerEntity);
-    if (timerRef != g_iTrackedLiveCountdownTimerRef)
+
+    int ref = EntIndexToEntRef(timerEntity);
+    int length = koth ? GetEntProp(timerEntity, Prop_Send, "m_nTimerLength") : 0;
+    bool fresh = clock.reference != ref;
+    if (fresh || clock.length != length || remaining > clock.lastRemaining + 0.2)
     {
-        ResetLiveCountdownTracking();
-        g_iTrackedLiveCountdownTimerRef = timerRef;
-        ArmCountdownWarnings(remaining, g_iLiveCountdownArmedMask);
+        if (fresh) ResetLiveTimer(clock);
+        clock.reference = ref;
+        clock.length = length;
+        // Recalculate on SetTime (including downward edits), never on a
+        // pause/resume deadline change. A late load must not replay a cue
+        // whose one-second lead threshold the client has already crossed.
+        clock.armedMask = 0;
+        ArmCountdownWarnings(remaining, clock.armedMask);
+        if (fresh && koth && remaining < float(length))
+        {
+            for (int i = 0; i < sizeof(gCountdownSeconds); i++)
+                if (remaining <= float(gCountdownSeconds[i] + 1)) clock.armedMask &= ~(1 << i);
+        }
     }
-    else if (g_fLastLiveCountdownRemaining >= 0.0 && remaining > g_fLastLiveCountdownRemaining + 0.2)
-        ArmCountdownWarnings(remaining, g_iLiveCountdownArmedMask);
-    g_fLastLiveCountdownRemaining = remaining;
-    if (GetCountdownTimerBool(timerEntity, "m_bIsDisabled") || IsWaitingForPlayers()
-        || (GetCountdownTimerBool(timerEntity, "m_bStopWatchTimer") && GetCountdownTimerBool(timerEntity, "m_bInCaptureWatchState"))
+    clock.lastRemaining = remaining;
+
+    if ((GetCountdownTimerBool(timerEntity, "m_bStopWatchTimer") && GetCountdownTimerBool(timerEntity, "m_bInCaptureWatchState"))
         || remaining > LIVE_COUNTDOWN_SUPPRESS_AT)
     {
-        RestoreTrackedLiveAutoCountdown();
+        RestoreLiveTimer(clock);
         return;
     }
-    bool shouldEmit = IsLiveAutoCountdownEnabled(timerEntity);
-    if (shouldEmit) SuppressTrackedLiveAutoCountdown();
+
+    bool waiting = IsWaitingForPlayers();
+    if (waiting)
+    {
+        RestoreLiveTimer(clock);
+        if (!koth) return;
+    }
+    else if (GetCountdownTimerBool(timerEntity, "m_bAutoCountdown"))
+    {
+        // Only own a true -> false transition. Never enable a timer whose
+        // mapper disabled automatic announcements.
+        clock.suppressed = true;
+        SetEntProp(timerEntity, Prop_Send, "m_bAutoCountdown", 0);
+    }
+
+    // Keep suppression in place even while paused so the first resumed
+    // snapshot cannot play a stock warning. Only running clocks spend bits.
     if (GetCountdownTimerBool(timerEntity, "m_bTimerPaused")) return;
+    if (koth && remaining <= 0.0)
+    {
+        clock.armedMask = 0;
+        return;
+    }
     for (int i = 0; i < sizeof(gCountdownSeconds); i++)
     {
         int bit = 1 << i;
-        if ((g_iLiveCountdownArmedMask & bit) == 0 || remaining > float(gCountdownSeconds[i] + 1)) continue;
-        g_iLiveCountdownArmedMask &= ~bit;
-        if (shouldEmit) ReplaceCountdownWarning(i, true);
+        if ((clock.armedMask & bit) == 0 || remaining > float(gCountdownSeconds[i] + 1)) continue;
+        clock.armedMask &= ~bit;
+        if (clock.suppressed) ReplaceCountdownWarning(i, true);
         break;
     }
 }
@@ -375,34 +450,13 @@ static bool IsSetupAutoCountdownEnabled(int timerEntity)
     return GetCountdownTimerBool(timerEntity, "m_bAutoCountdown");
 }
 
-static void SuppressTrackedLiveAutoCountdown()
+static void RestoreLiveTimer(LiveCountdown clock)
 {
-    int entity = EntRefToEntIndex(g_iTrackedLiveCountdownTimerRef);
-    if (!IsRoundTimerEntity(entity) || !HasEntProp(entity, Prop_Send, "m_bAutoCountdown")) return;
-    if (!g_bTrackedLiveAutoCountdownSuppressed)
-    {
-        g_bTrackedLiveAutoCountdownOriginal = GetCountdownTimerBool(entity, "m_bAutoCountdown");
-        g_bTrackedLiveAutoCountdownSuppressed = true;
-        LogMessage("[SaySounds:Countdown] Suppressed final automatic countdown on HUD timer entref %d (original %d).",
-            g_iTrackedLiveCountdownTimerRef, g_bTrackedLiveAutoCountdownOriginal);
-    }
-    if (GetCountdownTimerBool(entity, "m_bAutoCountdown")) SetEntProp(entity, Prop_Send, "m_bAutoCountdown", 0);
-}
-
-void RestoreTrackedLiveAutoCountdown()
-{
-    if (!g_bTrackedLiveAutoCountdownSuppressed) return;
-    int entity = EntRefToEntIndex(g_iTrackedLiveCountdownTimerRef);
-    g_bTrackedLiveAutoCountdownSuppressed = false;
+    if (!clock.suppressed) return;
+    int entity = EntRefToEntIndex(clock.reference);
+    clock.suppressed = false;
     if (IsRoundTimerEntity(entity) && HasEntProp(entity, Prop_Send, "m_bAutoCountdown"))
-        SetEntProp(entity, Prop_Send, "m_bAutoCountdown", g_bTrackedLiveAutoCountdownOriginal ? 1 : 0);
-}
-
-static bool IsLiveAutoCountdownEnabled(int timerEntity)
-{
-    if (EntIndexToEntRef(timerEntity) == g_iTrackedLiveCountdownTimerRef && g_bTrackedLiveAutoCountdownSuppressed)
-        return g_bTrackedLiveAutoCountdownOriginal;
-    return GetCountdownTimerBool(timerEntity, "m_bAutoCountdown");
+        SetEntProp(entity, Prop_Send, "m_bAutoCountdown", 1);
 }
 
 static bool IsRoundTimerEntity(int entity)
@@ -557,14 +611,6 @@ static int FindActiveSetupCountdownTimer()
     return -1;
 }
 
-static int FindActiveLiveCountdownTimer()
-{
-    int timerEntity = FindActiveHudRoundTimer();
-    if (!IsRoundTimerEntity(timerEntity) || GetEntProp(timerEntity, Prop_Send, "m_nState") != ROUND_TIMER_STATE_NORMAL
-        || GetCountdownTimerBool(timerEntity, "m_bIsDisabled")) return -1;
-    return timerEntity;
-}
-
 static bool IsSetupCountdownTimer(int entity)
 {
     return IsRoundTimerEntity(entity) && GetEntProp(entity, Prop_Send, "m_nState") == ROUND_TIMER_STATE_SETUP;
@@ -606,13 +652,21 @@ void ResetSetupCountdownTracking()
     g_fLastSetupCountdownRemaining = -1.0;
 }
 
+static void ResetLiveTimer(LiveCountdown clock)
+{
+    if (clock.reference == INVALID_ENT_REFERENCE) return;
+    RestoreLiveTimer(clock);
+    clock.reference = INVALID_ENT_REFERENCE;
+    clock.armedMask = 0;
+    clock.length = 0;
+    clock.lastRemaining = -1.0;
+}
+
 void ResetLiveCountdownTracking()
 {
-    RestoreTrackedLiveAutoCountdown();
-    g_iTrackedLiveCountdownTimerRef = INVALID_ENT_REFERENCE;
-    g_iLiveCountdownArmedMask = 0;
-    g_fLastLiveCountdownRemaining = -1.0;
-    g_bTrackedLiveAutoCountdownOriginal = false;
+    ResetLiveTimer(g_HudCountdown);
+    ResetLiveTimer(g_RedCountdown);
+    ResetLiveTimer(g_BlueCountdown);
 }
 
 void RestoreSuppressedControlPointCountdowns()
