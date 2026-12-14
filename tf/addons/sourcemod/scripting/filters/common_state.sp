@@ -1,3 +1,36 @@
+// Strip MoreColors tags and already-rendered Source colors on a console-only copy.
+void Filters_PrintChatToServer(const char[] message, const char[] prefix = "")
+{
+    char plain[1024];
+    strcopy(plain, sizeof(plain), message);
+    if (StrContains(plain, "{") != -1)
+        CRemoveTags(plain, sizeof(plain));
+
+    int dest = 0;
+    for (int i = 0; plain[i]; i++)
+    {
+        int code = plain[i] & 0xff;
+        if (code == 7 || code == 8)
+        {
+            int digits = code == 7 ? 6 : 8;
+            int j = 0;
+            while (j < digits)
+            {
+                int ch = plain[i + j + 1];
+                if (!(('0' <= ch <= '9') || ('A' <= ch <= 'F') || ('a' <= ch <= 'f')))
+                    break;
+                j++;
+            }
+            if (j == digits)
+                i += digits;
+        }
+        else if (code >= 32)
+            plain[dest++] = plain[i];
+    }
+    plain[dest] = 0;
+    PrintToServer("%s%s", prefix, plain);
+}
+
 bool Filters_DebugEnabled()
 {
     return g_hChatDebug != null && g_hChatDebug.BoolValue;

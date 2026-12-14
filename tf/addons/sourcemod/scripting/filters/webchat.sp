@@ -264,7 +264,7 @@ static void Filters_DeliverOutboxRow(int id, const char[] hash, const char[] sou
     else if (StrEqual(hash, "system")) FormatEx(out, sizeof(out), "%s%s %s", sourcePrefix, label, msg);
     else FormatEx(out, sizeof(out), "%s%s{default} : %s", sourcePrefix, label, msg);
     if (!suppressChatBroadcast) Filters_PrintOutboxToClients(out);
-    if (!fromLocalServer && !webchatOnly) PrintToServer("%s", out);
+    if (!fromLocalServer && !webchatOnly) Filters_PrintChatToServer(out);
     Filters_LogDebug("Relayed chat id %d hash %s tag %s name %s msg %s (from %s:%d)",
         id, hash, sourceTag, display, msg, sourceIp, sourcePort);
 }
@@ -496,7 +496,7 @@ bool Filters_InsertSystemMessage(bool webchatOnly, bool alertFlag, const char[] 
     if (!webchatOnly)
     {
         Filters_PrintToChatAll(message);
-        PrintToServer("%s", message);
+        Filters_PrintChatToServer(message);
     }
     return true;
 }

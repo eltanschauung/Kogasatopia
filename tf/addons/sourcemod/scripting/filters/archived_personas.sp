@@ -331,7 +331,7 @@ bool Filters_TryReplaceConnectedParseeMessage(
     }
 
     Filters_SendChatToReceiver(client, client, message, senderMessage);
-    PrintToServer("%s", message);
+    Filters_PrintChatToServer(message);
     Filters_LogChatMessage(client, senderMessage[0] ? senderMessage : message, true);
     Filters_QueryRandomArchivedMessage(
         ArchivedSpeaker_Parsee, GetClientUserId(client), false, true);
@@ -626,7 +626,7 @@ static void Filters_RenderArchivedSpeakerMessage(ArchivedSpeaker speaker,
             CPrintToChat(client, "%s", output);
         }
     }
-    PrintToServer("%s", output);
+    Filters_PrintChatToServer(output);
     if (!webRelay && logAttributed)
     {
         Filters_LogAttributedChat(steam64, displayName, renderedMessage, output);

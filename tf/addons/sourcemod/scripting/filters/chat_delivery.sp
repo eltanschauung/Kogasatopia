@@ -303,7 +303,7 @@ bool HandleCordModeBlacklistedChat(int client, const char[] message, const ChatC
     {
         SendToWhitelistedAdminsBlacklisted(client, message, "fm1:");
     }
-    PrintToServer("x: %s", message);
+    Filters_PrintChatToServer(message, "x: ");
     return true;
 }
 
@@ -311,7 +311,7 @@ bool HandleRestrictedMessage(int client, const char[] message, const ChatContext
 {
     if (((context.hasBlacklistedTerm && !context.isWhitelisted) && !context.cordMode) || context.isGagged)
     {
-        PrintToServer("x: %s", message);
+        Filters_PrintChatToServer(message, "x: ");
         SendToWhitelistedAdmins(client, message, "x:");
         if (context.isBlacklistRateLimited)
         {
@@ -400,7 +400,7 @@ bool HandleEnabledChat(int client, const char[] message, const ChatContext conte
         }
     }
 
-    PrintToServer("%s", message);
+    Filters_PrintChatToServer(message);
     if (!teamChatOnly)
     {
         Filters_LogChatMessage(client, message);

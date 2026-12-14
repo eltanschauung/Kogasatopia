@@ -1039,7 +1039,7 @@ void DeliverTeamChat(int client, const char[] output, const char[] senderOutput,
             }
         }
 
-        PrintToServer("%s", output);
+        Filters_PrintChatToServer(output);
         return;
     }
 
@@ -1088,5 +1088,5 @@ void DeliverTeamChat(int client, const char[] output, const char[] senderOutput,
             CPrintToChatTeam(GetClientTeam(client), client, output, senderOutput);
         }
     }
-    PrintToServer("%s", output);
+    Filters_PrintChatToServer(output);
 }
