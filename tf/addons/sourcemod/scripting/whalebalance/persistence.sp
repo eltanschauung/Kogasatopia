@@ -283,7 +283,8 @@ static void PrintVolunteerStatus(int client, bool enabled)
     if (enabled)
     {
         CPrintToChat(client,
-            "{gold}[WhaleBalance]{default} You are now an autobalance volunteer. Remain a volunteer for >6 hours to receive bonus welfare checks. Volunteers won't be autobalanced or scrambled during 10+ killstreaks or ÜberCharge.");
+            "{gold}[WhaleBalance]{default} You are now an autobalance volunteer. Remain a volunteer for >6 hours to receive bonus welfare checks. At %d+ kills, everyone is immune to autobalance and scrambles. ÜberCharge also prevents volunteer autobalance.",
+            TEAM_BALANCE_PROTECTED_KILLSTREAK);
         return;
     }
 

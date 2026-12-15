@@ -3,7 +3,7 @@
 Handle g_hBalanceRespawnTimer[MAXPLAYERS + 1];
 int g_iBalanceRespawnGeneration[MAXPLAYERS + 1];
 
-#define TEAM_BALANCE_PROTECTED_KILLSTREAK 10
+#define TEAM_BALANCE_PROTECTED_KILLSTREAK 7
 #define AUTO_PAIR_SCRAMBLE_IMMUNITY_SECONDS (2 * 60 * 60)
 
 bool TeamBalance_IsScrambleCooldownActive()

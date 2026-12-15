@@ -83,9 +83,9 @@ bool IsBasicBalanceCandidate(int client, int team)
     if (DuelDetection_IsClientInDuel(client)) return false;
     if (TeamBalance_IsRecentlyMoved(client)) return false;
     if (ClientHasDecapitationHeads(client)) return false;
+    if (TeamBalance_HasProtectedKillstreak(client)) return false;
     if (IsClientVolunteer(client)
-        && (IsClientUnderUberEffect(client) || TeamBalance_HasProtectedKillstreak(client)
-            || VolunteerRecentlyDamagedEnemy(client))) return false;
+        && (IsClientUnderUberEffect(client) || VolunteerRecentlyDamagedEnemy(client))) return false;
 
     return true;
 }
