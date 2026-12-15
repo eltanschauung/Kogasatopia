@@ -190,12 +190,6 @@ void Filters_ScheduleArchivedMessageTriggers(int client, const char[] message)
     {
         Filters_ScheduleArchivedMessageTrigger(client, ArchivedSpeaker_Memoman);
     }
-    if (g_hParseeEnabled.BoolValue
-        && (StrContains(message, "parsee", false) != -1
-            || StrContains(message, "kig", false) != -1))
-    {
-        Filters_ScheduleArchivedMessageTrigger(client, ArchivedSpeaker_Parsee);
-    }
 }
 
 static void Filters_ScheduleArchivedMessageTrigger(int client, ArchivedSpeaker speaker)
@@ -226,6 +220,20 @@ public Action Timer_ArchivedMessageTrigger(Handle timer, DataPack pack)
 
 static Action Filters_CommandRandomArchivedMessage(int client, ArchivedSpeaker speaker)
 {
+    if (client > 0 && speaker == ArchivedSpeaker_Parsee)
+    {
+        if (GetFeatureStatus(FeatureType_Native, "PointsStore_HasPurchase") != FeatureStatus_Available)
+        {
+            CPrintToChat(client, "{gold}[Filters]{default} The points store is unavailable.");
+            return Plugin_Handled;
+        }
+        if (!PointsStore_HasPurchase(client, PARSEE_ROBOT_ITEM))
+        {
+            CPrintToChat(client, "{gold}[Filters]{default} Purchase Parsee Robot in the points store to use !parsee.");
+            return Plugin_Handled;
+        }
+    }
+
     int now = GetTime();
     if (client > 0 && now < g_iNextArchivedMessageTime[client][speaker])
     {
@@ -265,9 +273,7 @@ static Action Filters_CommandRandomArchivedMessage(int client, ArchivedSpeaker s
 
 static int Filters_GetArchivedMessageCooldown(int client, ArchivedSpeaker speaker)
 {
-    if (speaker == ArchivedSpeaker_Parsee
-        && GetFeatureStatus(FeatureType_Native, "PointsStore_HasPurchase") == FeatureStatus_Available
-        && PointsStore_HasPurchase(client, PARSEE_COOLDOWN_REDUCTION_ITEM))
+    if (speaker == ArchivedSpeaker_Parsee)
     {
         return PARSEE_PURCHASE_COOLDOWN_SECONDS;
     }
