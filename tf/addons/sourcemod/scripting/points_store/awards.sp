@@ -265,7 +265,7 @@ void BuildPerMapAwardSuffix(int perMapUsed, int perMap, char[] suffix, int maxle
     }
 }
 
-bool ApplyBonusPointsNow(int client, int points = 1, bool playSound = true, bool chatAlert = true, float randomChance = 1.0, const char[] type = "", int target = 0, int perMap = 0, const char[] targetNameSnapshot = "", bool announceMilestone = false)
+bool ApplyBonusPointsNow(int client, int points = 1, bool playSound = true, bool chatAlert = true, float randomChance = 1.0, const char[] type = "", int target = 0, int perMap = 0, const char[] targetNameSnapshot = "", bool announceMilestone = false, RewardFunding funding = Reward_Mint)
 {
     if (!Client_IsHumanInGame(client) || points == 0)
     {
@@ -323,6 +323,26 @@ bool ApplyBonusPointsNow(int client, int points = 1, bool playSound = true, bool
         return false;
     }
 
+    int debit = 0;
+    if (points > 0 && funding != Reward_Mint && target != client
+        && !IsBonusPointsNumericTargetType(type) && Client_IsHumanInGame(target)
+        && AreBonusPointsReady(target))
+    {
+        int balance = g_ClientBonusPoints[target];
+        if (balance > 0 && (funding == Reward_Always || balance >= 2000
+            || (balance > 1000 && GetRandomInt(1, 1000) <= balance - 1000)))
+            debit = balance < points ? balance : points;
+    }
+
+    if (debit > 0)
+    {
+        if (!QueueFundedReward(client, target, points, debit))
+            return false;
+        int before = g_ClientBonusPoints[target];
+        g_ClientBonusPoints[target] -= debit;
+        LogBonusPointsDelta(target, -debit, before, g_ClientBonusPoints[target], type, client, false, false, 1.0, true);
+    }
+
     int balanceBefore = g_ClientBonusPoints[client];
     g_ClientBonusPoints[client] += points;
     if (g_ClientBonusPoints[client] < 0)
@@ -330,7 +350,7 @@ bool ApplyBonusPointsNow(int client, int points = 1, bool playSound = true, bool
         g_ClientBonusPoints[client] = 0;
     }
 
-    bool saveQueued = QueueBonusPointsDeltaSave(client, points);
+    bool saveQueued = debit > 0 || QueueBonusPointsDeltaSave(client, points);
     if (points > 0 && perMap > 0)
     {
         perMapUsed = IncrementPerMapAwardCount(client, type);
@@ -389,7 +409,7 @@ public Action Timer_CompletionBonus(Handle timer, any userId)
     return Plugin_Stop;
 }
 
-bool ApplyBonusPoints(int client, int points = 1, bool playSound = true, bool chatAlert = true, float randomChance = 1.0, const char[] type = "", int target = 0, float delay = 3.0, int perMap = 0, bool announceMilestone = false)
+bool ApplyBonusPoints(int client, int points = 1, bool playSound = true, bool chatAlert = true, float randomChance = 1.0, const char[] type = "", int target = 0, float delay = 3.0, int perMap = 0, bool announceMilestone = false, RewardFunding funding = Reward_Mint)
 {
     if (delay < 0.0)
     {
@@ -398,7 +418,7 @@ bool ApplyBonusPoints(int client, int points = 1, bool playSound = true, bool ch
 
     if (delay == 0.0)
     {
-        return ApplyBonusPointsNow(client, points, playSound, chatAlert, randomChance, type, target, perMap, "", announceMilestone);
+        return ApplyBonusPointsNow(client, points, playSound, chatAlert, randomChance, type, target, perMap, "", announceMilestone, funding);
     }
 
     if (!Client_IsHumanInGame(client) || points == 0)
@@ -433,6 +453,7 @@ bool ApplyBonusPoints(int client, int points = 1, bool playSound = true, bool ch
     }
     pack.WriteString(targetNameSnapshot);
     pack.WriteCell(announceMilestone ? 1 : 0);
+    pack.WriteCell(funding);
 
     CreateTimer(delay, Timer_DeferredApplyBonusPoints, pack, TIMER_FLAG_NO_MAPCHANGE | TIMER_DATA_HNDL_CLOSE);
     return true;
@@ -573,9 +594,10 @@ public Action Timer_DeferredApplyBonusPoints(Handle timer, any data)
     char targetNameSnapshot[256];
     pack.ReadString(targetNameSnapshot, sizeof(targetNameSnapshot));
     bool announceMilestone = pack.ReadCell() != 0;
+    RewardFunding funding = view_as<RewardFunding>(pack.ReadCell());
     int target = IsBonusPointsNumericTargetType(type) ? targetValue : GetClientOfUserId(targetValue);
 
-    ApplyBonusPointsNow(client, points, playSound, chatAlert, randomChance, type, target, perMap, targetNameSnapshot, announceMilestone);
+    ApplyBonusPointsNow(client, points, playSound, chatAlert, randomChance, type, target, perMap, targetNameSnapshot, announceMilestone, funding);
     return Plugin_Stop;
 }
 
@@ -623,7 +645,7 @@ void PrintBonusPointsDelta(int client, int points, const char[] type, int target
         return;
     }
 
-    if (StrEqual(type, "player_dom", false) && Client_IsHumanInGame(target))
+    if ((StrEqual(type, "player_dom", false) || StrEqual(type, "domination", false)) && Client_IsHumanInGame(target))
     {
         CPrintToChat(client, "%s {limegreen}%s%i{default} for {gold}Dominating{default} %N%s", prefix, sign, points, target, perMapSuffix);
         return;

@@ -9,8 +9,16 @@
 #define BP_REWARD_LONG_DESCRIPTION_MAX 384
 #define BP_REWARD_CLASS_ALL 0
 
+enum RewardFunding
+{
+    Reward_Mint,
+    Reward_Scaled,
+    Reward_Always
+}
+
 enum struct RewardDefinition
 {
+    RewardFunding funding;
     char id[BP_REWARD_ID_MAX];
     int amount;
     int perMapLimit;
@@ -45,6 +53,7 @@ void ResetRewardConfigEntry()
 {
     g_RewardConfigEntry.id[0] = '\0';
     g_RewardConfigEntry.amount = 0;
+    g_RewardConfigEntry.funding = Reward_Mint;
     g_RewardConfigEntry.perMapLimit = 0;
     g_RewardConfigEntry.classMask = BP_REWARD_CLASS_ALL;
     g_RewardConfigEntry.longName[0] = '\0';
@@ -174,6 +183,13 @@ public SMCResult RewardConfig_KeyValue(
     if (StrEqual(key, "reward", false))
     {
         g_RewardConfigEntry.amount = StringToInt(value);
+    }
+    else if (StrEqual(key, "stolen", false))
+    {
+        if (StrEqual(value, "always", false))
+            g_RewardConfigEntry.funding = Reward_Always;
+        else
+            g_RewardConfigEntry.funding = StrEqual(value, "true", false) ? Reward_Scaled : Reward_Mint;
     }
     else if (StrEqual(key, "per_map_limit", false))
     {

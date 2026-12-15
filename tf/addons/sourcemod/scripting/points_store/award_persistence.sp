@@ -1,3 +1,21 @@
+// Commit both sides together. The victim row must never be inserted negative.
+bool QueueFundedReward(int client, int victim, int points, int debit)
+{
+    char recipient[32], payer[32];
+    if (!g_DatabaseReady || g_Database == null
+        || !GetClientSteamId64(client, recipient, sizeof(recipient))
+        || !GetClientSteamId64(victim, payer, sizeof(payer)) || StrEqual(recipient, payer))
+        return false;
+
+    char query[512];
+    FormatEx(query, sizeof(query),
+        "INSERT INTO %s (steamid64, balance) VALUES ('%s', %d), ('%s', 0) "
+        ... "ON DUPLICATE KEY UPDATE balance = GREATEST(0, balance + IF(VALUES(steamid64) = '%s', -%d, %d))",
+        BP_BALANCE_TABLE, recipient, points, payer, payer, debit, points);
+    g_Database.Query(SQL_OnIgnoredResult, query);
+    return true;
+}
+
 bool QueueBonusPointsDeltaSaveForSteamId(const char[] steamId, int delta)
 {
     if (delta == 0 || !g_DatabaseReady || g_Database == null)

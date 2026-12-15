@@ -34,6 +34,7 @@ static const char g_DailyGemTypes[][] =
     "multikill_5_plus",
     "killstreak_above_10",
     "multiple_dominations",
+    "domination",
     "player_revenge",
     "Juggle",
     "multikill_3_4",

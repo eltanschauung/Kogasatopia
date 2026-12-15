@@ -38,7 +38,7 @@ public any Native_PointsStore_ApplyBonusPoints(Handle plugin, int numParams)
         target,
         delay,
         reward.perMapLimit,
-        true);
+        true, reward.funding);
 }
 
 public any Native_PointsStore_ApplyBonusPointsSteamId(Handle plugin, int numParams)

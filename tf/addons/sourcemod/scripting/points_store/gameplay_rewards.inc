@@ -18,7 +18,7 @@ void GameplayRewards_OnPluginStart()
 		FCVAR_NONE,
 		true,
 		0.0);
-	HookEvent("player_death", Event_MemomanPlayerDeath, EventHookMode_Post);
+	HookEvent("player_death", Event_GameplayRewardDeath, EventHookMode_Post);
 
 	for (int client = 1; client <= MaxClients; client++)
 	{
@@ -81,7 +81,7 @@ void AwardGameplayReward(int client, const char[] type, int target, float delay 
 		target,
 		delay >= 0.0 ? delay : GameplayRewardDelay(),
 		reward.perMapLimit,
-		true);
+		true, reward.funding);
 }
 
 void AwardGameplayRewardSteamId(const char[] steamId64, const char[] type)
@@ -225,7 +225,7 @@ bool GetCustomWeaponDetails(
 	return true;
 }
 
-public void Event_MemomanPlayerDeath(Event event, const char[] name, bool dontBroadcast)
+public void Event_GameplayRewardDeath(Event event, const char[] name, bool dontBroadcast)
 {
 	if ((event.GetInt("death_flags") & TF_DEATHFLAG_DEADRINGER) != 0)
 	{
@@ -241,6 +241,12 @@ public void Event_MemomanPlayerDeath(Event event, const char[] name, bool dontBr
 	if (!Client_IsHumanInGame(victim) || !Client_IsHumanInGame(attacker) || victim == attacker)
 	{
 		return;
+	}
+
+	if ((event.GetInt("death_flags") & TF_DEATHFLAG_KILLERDOMINATION) != 0
+		&& GetClientTeam(attacker) != GetClientTeam(victim))
+	{
+		AwardGameplayReward(attacker, "domination", victim);
 	}
 
 	int damageWeapon;
@@ -266,7 +272,7 @@ public void OnAirShot(int attacker, int victim, bool killed)
 {
 	if (killed)
 	{
-		AwardGameplayReward(attacker, "airshot_kill", 0);
+		AwardGameplayReward(attacker, "airshot_kill", victim);
 	}
 }
 
@@ -349,22 +355,22 @@ public void OnMarketGardenKill(int attacker, int victim, int attackerClass)
 	{
 		strcopy(type, sizeof(type), "market_garden_kill");
 	}
-	AwardGameplayReward(attacker, type, 0);
+	AwardGameplayReward(attacker, type, victim);
 }
 
 public void OnDemoSyncKill(int attacker, int victim)
 {
-	AwardGameplayReward(attacker, "demo_sync_kill", 0);
+	AwardGameplayReward(attacker, "demo_sync_kill", victim);
 }
 
 public void OnSoldierSyncKill(int attacker, int victim)
 {
-	AwardGameplayReward(attacker, "soldier_sync_kill", 0);
+	AwardGameplayReward(attacker, "soldier_sync_kill", victim);
 }
 
 public void OnMedicUberDropKill(int attacker, int medic)
 {
-	AwardGameplayReward(attacker, "medic_uber_drop_kill", 0);
+	AwardGameplayReward(attacker, "medic_uber_drop_kill", medic);
 }
 
 public void OnMedicHighUberKill(int attacker, int medic, int uberPercent)
@@ -405,17 +411,17 @@ public void OnUberDeployed(int medic, int ubersThisLife)
 }
 public void OnReflectKill(int attacker, int victim, bool directHit)
 {
-	AwardGameplayReward(attacker, "reflect", 0);
+	AwardGameplayReward(attacker, "reflect", victim);
 	if (directHit)
 	{
-		AwardGameplayReward(attacker, "reflect_direct_hit", 0);
+		AwardGameplayReward(attacker, "reflect_direct_hit", victim);
 	}
 }
 
 public void OnJuggle(int attacker, int victim)
 {
     if (!Client_IsHumanInGame(attacker) || TF2_GetPlayerClass(attacker) == TFClass_Scout) return;
-	AwardGameplayReward(attacker, "Juggle", 0);
+	AwardGameplayReward(attacker, "Juggle", victim);
 }
 
 public void OnMultikill(int client, int kills)
@@ -473,12 +479,12 @@ public void OnKillstreakEnd(int attacker, int victim, int killstreak)
 
 public void OnAmbassadorHeadshotKill(int attacker, int victim)
 {
-	AwardGameplayReward(attacker, "ambassador_headshot_kill", 0);
+	AwardGameplayReward(attacker, "ambassador_headshot_kill", victim);
 }
 
 public void OnSandmanCleaverCombo(int attacker, int victim)
 {
-	AwardGameplayReward(attacker, "sandman_cleaver_combo", 0);
+	AwardGameplayReward(attacker, "sandman_cleaver_combo", victim);
 }
 
 public void OnMeatshotKill(int attacker, int victim)
