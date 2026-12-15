@@ -87,13 +87,13 @@ void GrowActiveBountiesForKill(int attacker, bool fromMedicAssists)
     if (g_IsMySql)
     {
         FormatEx(query, sizeof(query),
-            "UPDATE %s SET bonus_amount = LEAST(%d - amount, bonus_amount + %d) WHERE bounty_id = ("
+            "UPDATE %s SET bonus_amount = LEAST(%d - amount, %s) WHERE bounty_id = ("
             ... "SELECT bounty_id FROM (SELECT bounty_id FROM %s WHERE target_steamid64 = '%s' "
             ... "AND status = 'active' AND expires_at > %d AND amount < %d AND amount + bonus_amount < %d "
             ... "ORDER BY bounty_id LIMIT 1) eligible_bounty)",
             BOUNTY_TABLE,
             maxAmount,
-            BOUNTY_KILL_GROWTH_AMOUNT,
+            BOUNTY_GROWTH_SQL,
             BOUNTY_TABLE,
             escapedAttackerSteam,
             GetTime(),
@@ -103,13 +103,13 @@ void GrowActiveBountiesForKill(int attacker, bool fromMedicAssists)
     else
     {
         FormatEx(query, sizeof(query),
-            "UPDATE %s SET bonus_amount = MIN(%d - amount, bonus_amount + %d) WHERE bounty_id = ("
+            "UPDATE %s SET bonus_amount = MIN(%d - amount, %s) WHERE bounty_id = ("
             ... "SELECT bounty_id FROM %s WHERE target_steamid64 = '%s' AND status = 'active' "
             ... "AND expires_at > %d AND amount < %d AND amount + bonus_amount < %d "
             ... "ORDER BY bounty_id LIMIT 1)",
             BOUNTY_TABLE,
             maxAmount,
-            BOUNTY_KILL_GROWTH_AMOUNT,
+            BOUNTY_GROWTH_SQL,
             BOUNTY_TABLE,
             escapedAttackerSteam,
             GetTime(),
@@ -145,8 +145,8 @@ public void SQL_OnBountyKillGrowth(Database db, DBResultSet results, const char[
     {
         RefreshActiveBountyTargets();
         LogPointsStoreEvent(
-            "event=bounty_kill_growth|time=%d|target=%s|client=%d|bounties=%d|growth_amount=%d|source=%s",
-            GetTime(), attackerSteamId, attacker, bountyCount, BOUNTY_KILL_GROWTH_AMOUNT,
+            "event=bounty_kill_growth|time=%d|target=%s|client=%d|bounties=%d|growth_rate=2.5|source=%s",
+            GetTime(), attackerSteamId, attacker, bountyCount,
             fromMedicAssists ? "medic_assists" : "kill");
     }
 }

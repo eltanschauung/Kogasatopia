@@ -10,7 +10,9 @@
 #define BOUNTY_TOKEN_MAX 128
 #define BOUNTY_SYSTEM_STEAMID "system"
 #define BOUNTY_WALL_EXPIRY_SECONDS 604800
-#define BOUNTY_KILL_GROWTH_AMOUNT 5
+// Whole Gems: bonuses start at a multiple of 5, then alternate +2 and +3.
+// Derive the phase in the SQL update so it survives reconnects and reloads.
+#define BOUNTY_GROWTH_SQL "bonus_amount + CASE WHEN bonus_amount % 5 = 2 THEN 3 ELSE 2 END"
 #define BOUNTY_MEDIC_ASSISTS_PER_GROWTH 2
 #define BOUNTY_MAINTENANCE_INTERVAL 60.0
 #define BOUNTY_CACHE_REFRESH_INTERVAL 5.0

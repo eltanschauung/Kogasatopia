@@ -1,7 +1,7 @@
 static const char g_BountyHelpLines[][] =
 {
     "When a client with a bounty on them is dominated, the bounty ends and pays the dominator the %s.",
-    "Each kill, or every 2 assists as Medic, increases the bounty by 5 %s."
+    "Each kill, or every 2 assists as Medic, increases the bounty by alternating amounts of 2 and 3 %s."
 };
 
 void Bounties_OnPluginStart()
