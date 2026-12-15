@@ -38,7 +38,7 @@
 #pragma semicolon 1
 
 #define PERMAMUTE_VERSION   "0.2"
-#define VOTEMUTE_COST       50
+#define VOTEMUTE_COST       100
 #define VOTEMUTE_DURATION   3600
 #define VOTEMUTE_PERCENT    50
 #define VOTEMUTE_TIME       7
@@ -137,7 +137,7 @@ public OnPluginStart() {
     RegConsoleCmd("say", Command_Say);
     RegConsoleCmd("say_team", Command_Say);
     RegConsoleCmd("sm_votemute", Command_VoteMute,
-        "sm_votemute <player> - Spend 50 Gems to start a one-hour silence vote.");
+        "sm_votemute <player> - Spend 100 Gems to start a one-hour silence vote.");
 
     RegAdminCmd("sm_pmute",
 	Command_PMute,

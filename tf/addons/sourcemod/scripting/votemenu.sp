@@ -29,8 +29,8 @@
 #define VOTEMENU_MAX_EXCLUDED_GAMEMODES 16
 #define VOTEMENU_DB_CONFIG_DEFAULT "default"
 #define VOTEMENU_FREE_PLAYERCOUNT_THRESHOLD 10
-#define RENAME_COST 50
-#define RENAME_USAGE "Usage: !voterename \"clientname\" \"the rename\" (50 Gems, 80% required)"
+#define RENAME_COST 100
+#define RENAME_USAGE "Usage: !voterename \"clientname\" \"the rename\" (100 Gems, 80% required)"
 #define POINTS_STORE_BALANCE_TABLE "points_store_balances"
 #define VOTEMENU_SHOW_VOTES 0
 #define VOTEMENU_HIDE_VOTES 1
@@ -120,7 +120,7 @@ public void OnPluginStart()
     AddCommandListener(CommandListener_VoteOption, "say");
     AddCommandListener(CommandListener_VoteOption, "say_team");
     g_CvarShop = CreateConVar("sm_votemenu_shop", "1", "Require points_store currency to start a votemenu vote when points_store is available.", _, true, 0.0, true, 1.0);
-    g_CvarShopCost = CreateConVar("sm_votemenu_shop_cost", "50", "points_store currency cost to start a votemenu vote. 0 disables currency integration.", _, true, 0.0);
+    g_CvarShopCost = CreateConVar("sm_votemenu_shop_cost", "100", "points_store currency cost to start a votemenu vote. 0 disables currency integration.", _, true, 0.0);
     g_CvarAdmins = CreateConVar("sm_votemenu_admins_only", "0", "Restrict votemenu usage to admins.", _, true, 0.0, true, 1.0);
     g_CvarAdminsFree = CreateConVar("sm_votemenu_admins_free", "0", "Let admins use votemenu without points_store currency integration.", _, true, 0.0, true, 1.0);
     g_CvarDatabase = CreateConVar("sm_votemenu_database", VOTEMENU_DB_CONFIG_DEFAULT, "Database config used for offline paid-vote charges.");
@@ -225,7 +225,7 @@ public Action Command_VoteMenu(int client, int args)
         menu.AddItem(opt.id, label, drawStyle);
     }
 
-    menu.AddItem("voterename", "Vote Rename (50 Gems) - command usage");
+    menu.AddItem("voterename", "Vote Rename (100 Gems) - command usage");
 
     menu.ExitButton = true;
     menu.Display(client, MENU_TIME_FOREVER);
