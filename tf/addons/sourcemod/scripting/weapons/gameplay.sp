@@ -113,6 +113,7 @@ int g_iSandmanStunFrame[MAXPLAYERS + 1];
 int g_iSandmanStunInflictorRef[MAXPLAYERS + 1];
 #define ENVIRONMENTAL_KILL_CREDIT_WINDOW 10.0
 
+int g_iStageHazardTick[MAXPLAYERS + 1];
 int g_iEnvironmentalKillAttackerUserId[MAXPLAYERS + 1];
 float g_fEnvironmentalKillTime[MAXPLAYERS + 1];
 int g_iProjectileDirectHitRef[MAXPLAYERS + 1] = { INVALID_ENT_REFERENCE, ... };
@@ -222,6 +223,7 @@ bool g_bCalculatingRandomCritOverride = false;
 #include "gameplay/engine_and_lifecycle.sp"
 #include "gameplay/short_circuit_and_legacy.sp"
 #include "gameplay/vitasaw_and_buildings.sp"
+#include "gameplay/stage_hazards.inc"
 #include "gameplay/pellets_and_deaths.sp"
 #include "gameplay/escampette_and_events.sp"
 #include "gameplay/attacks_and_crits.sp"

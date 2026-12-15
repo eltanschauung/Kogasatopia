@@ -247,7 +247,7 @@ points SourceMod dependency resolution at `weapons.smx`; there is no standalone
 - `OnAmbassadorHeadshotKill` - Fires when a configured Ambassador-style headshot kills a client.
 - `OnSandmanCleaverCombo` - Fires when a configured Sandman/Cleaver combo kills a client.
 - `OnMeatshotKill` - Fires when a full-pellet qualifying attack kills a client.
-- `OnEnvironmentalKill` - Fires when tracked enemy damage leads to a world death.
+- `OnEnvironmentalKill` - Fires when tracked enemy damage leads to a confirmed stage hazard death (excluding falls and self-damage).
 - `OnSandmanMoonshot` - Fires when a configured Sandman moonshot occurs.
 - `OnDoubleDonk` - Fires when TF2 reports a Loose Cannon Double Donk.
 

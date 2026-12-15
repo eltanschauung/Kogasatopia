@@ -128,13 +128,16 @@ public Action Event_PlayerDeath(Event event, const char[] name, bool dontBroadca
 
 	int attackerId = event.GetInt("attacker");
 	int attacker = GetClientOfUserId(attackerId);
-	bool worldDeath = IsWorldInflictedDeath(event);
+	bool stageDeath = g_iStageHazardTick[client] == GetGameTickCount()
+		&& !(event.GetInt("death_flags") & TF_DEATHFLAG_DEADRINGER);
+	g_iStageHazardTick[client] = -1;
 	int environmentalAttacker = GetClientOfUserId(g_iEnvironmentalKillAttackerUserId[client]);
-	if (worldDeath
+	if (stageDeath
 		&& environmentalAttacker > 0
 		&& IsClientInGame(environmentalAttacker)
 		&& !IsFakeClient(environmentalAttacker)
 		&& GetClientTeam(environmentalAttacker) != GetClientTeam(client)
+		&& GetGameTime() >= g_fEnvironmentalKillTime[client]
 		&& GetGameTime() - g_fEnvironmentalKillTime[client] <= ENVIRONMENTAL_KILL_CREDIT_WINDOW)
 	{
 		FireEnvironmentalKill(environmentalAttacker, client);

@@ -95,6 +95,11 @@ Action WeaponsProfiled_OnTakeDamage(int client, int &attacker, int &inflictor, f
 		return Plugin_Continue;
 	}
 
+	// Overwrite on every hit, including non-hazards on the same tick.
+	g_iStageHazardTick[client] = damage > 0.0 && g_iEnvironmentalKillAttackerUserId[client] != 0
+		&& IsStageHazardDamage(client, attacker, inflictor, damagetype, damagecustom)
+		? GetGameTickCount() : -1;
+
 	bool damageChanged = false;
 	if (damage > 0.0 && Harvester_ConsumeOnEnemyHit(attacker, client, weapon, inflictor, damagetype))
 	{
@@ -276,41 +281,6 @@ Action WeaponsProfiled_OnTakeDamage(int client, int &attacker, int &inflictor, f
 	}
 		
 	return damageChanged ? Plugin_Changed : Plugin_Continue;
-}
-
-bool IsWorldInflictedDeath(Event event)
-{
-	char weapon[64];
-	char weaponLogClassname[64];
-	event.GetString("weapon", weapon, sizeof(weapon));
-	event.GetString("weapon_logclassname", weaponLogClassname, sizeof(weaponLogClassname));
-	if (StrEqual(weapon, "world", false) || StrEqual(weaponLogClassname, "world", false))
-	{
-		return true;
-	}
-
-	if (event.GetInt("attacker") != 0)
-	{
-		return false;
-	}
-
-	int inflictor = event.GetInt("inflictor_entindex");
-	if (inflictor == 0)
-	{
-		return true;
-	}
-
-	if (inflictor > MaxClients && IsValidEntity(inflictor))
-	{
-		char classname[64];
-		GetEntityClassname(inflictor, classname, sizeof(classname));
-		if (StrEqual(classname, "worldspawn", false) || StrEqual(classname, "trigger_hurt", false))
-		{
-			return true;
-		}
-	}
-
-	return false;
 }
 
 public Action OnTraceAttack(int victim, int &attacker, int &inflictor, float &damage, int &damagetype, int &ammotype, int hitbox, int hitgroup)
