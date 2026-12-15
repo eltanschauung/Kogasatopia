@@ -8,6 +8,7 @@ int g_LastDamageWeaponRef[MAXPLAYERS + 1];
 float g_LastDamageAt[MAXPLAYERS + 1];
 int g_PendingHeadshotKills[MAXPLAYERS + 1];
 float g_LastHeadshotKillAt[MAXPLAYERS + 1];
+int g_MedicHealingThisLife[MAXPLAYERS + 1];
 
 void GameplayRewards_OnPluginStart()
 {
@@ -19,6 +20,8 @@ void GameplayRewards_OnPluginStart()
 		true,
 		0.0);
 	HookEvent("player_death", Event_GameplayRewardDeath, EventHookMode_Post);
+	HookEvent("player_spawn", Event_GameplayRewardSpawn);
+	HookEvent("player_healed", Event_GameplayRewardHeal);
 
 	for (int client = 1; client <= MaxClients; client++)
 	{
@@ -34,6 +37,7 @@ void GameplayRewards_OnPluginStart()
 
 void GameplayRewards_OnClientPutInServer(int client)
 {
+	g_MedicHealingThisLife[client] = 0;
 	ResetLastDamage(client);
 	ResetHeadshotDoubleKill(client);
 	SDKHook(client, SDKHook_OnTakeDamage, GameplayRewards_OnTakeDamage);
@@ -47,8 +51,10 @@ void GameplayRewards_OnClientDisconnect(int client)
 
 void GameplayRewards_OnMapStart()
 {
+	PruneStolenMilestones();
 	for (int client = 1; client <= MaxClients; client++)
 	{
+		g_MedicHealingThisLife[client] = 0;
 		ResetHeadshotDoubleKill(client);
 	}
 }
@@ -225,6 +231,26 @@ bool GetCustomWeaponDetails(
 	return true;
 }
 
+public void Event_GameplayRewardSpawn(Event event, const char[] name, bool dontBroadcast)
+{
+	int client = GetClientOfUserId(event.GetInt("userid"));
+	if (client > 0)
+		g_MedicHealingThisLife[client] = 0;
+}
+
+public void Event_GameplayRewardHeal(Event event, const char[] name, bool dontBroadcast)
+{
+	int medic = GetClientOfUserId(event.GetInt("healer"));
+	int amount = event.GetInt("amount");
+	if (amount <= 0 || !Client_IsHumanInGame(medic) || g_MedicHealingThisLife[medic] >= 5000
+		|| !IsPlayerAlive(medic) || TF2_GetPlayerClass(medic) != TFClass_Medic)
+		return;
+
+	g_MedicHealingThisLife[medic] += amount;
+	if (g_MedicHealingThisLife[medic] >= 5000)
+		AwardGameplayReward(medic, "medic_healing_life_5000", 0);
+}
+
 public void Event_GameplayRewardDeath(Event event, const char[] name, bool dontBroadcast)
 {
 	if ((event.GetInt("death_flags") & TF_DEATHFLAG_DEADRINGER) != 0)
@@ -241,6 +267,13 @@ public void Event_GameplayRewardDeath(Event event, const char[] name, bool dontB
 	if (!Client_IsHumanInGame(victim) || !Client_IsHumanInGame(attacker) || victim == attacker)
 	{
 		return;
+	}
+
+	int custom = event.GetInt("customkill");
+	if ((custom == TF_CUSTOM_HEADSHOT || custom == TF_CUSTOM_HEADSHOT_DECAPITATION)
+		&& TF2_GetPlayerClass(victim) == TFClass_Scout && GetClientTeam(attacker) != GetClientTeam(victim))
+	{
+		AwardGameplayReward(attacker, "headshot_kill_scout", victim);
 	}
 
 	if ((event.GetInt("death_flags") & TF_DEATHFLAG_KILLERDOMINATION) != 0
@@ -270,6 +303,9 @@ public void Event_GameplayRewardDeath(Event event, const char[] name, bool dontB
 
 public void OnAirShot(int attacker, int victim, bool killed)
 {
+	if (Client_IsHumanInGame(victim) && TF2_GetPlayerClass(victim) == TFClass_Heavy)
+		AwardGameplayReward(attacker, "airshot_heavy", victim);
+
 	if (killed)
 	{
 		AwardGameplayReward(attacker, "airshot_kill", victim);

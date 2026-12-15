@@ -16,10 +16,53 @@ void PlayLevelUpSound(int client)
     SaySounds_TryPlayCommand(client, BP_LEVEL_UP_SOUND_COMMAND, true);
 }
 
-bool CrossedBonusPointsMilestone(int balanceBefore, int balanceAfter)
+// Keep theft cooldowns across map changes and reconnects, independent of client slots.
+static StringMap g_StolenMilestones;
+
+void SuppressStolenMilestones(int client, int before, int after)
 {
-    return balanceAfter > balanceBefore
-        && (balanceBefore / BP_BALANCE_MILESTONE) < (balanceAfter / BP_BALANCE_MILESTONE);
+    int first = after / BP_BALANCE_MILESTONE + 1;
+    int last = before / BP_BALANCE_MILESTONE;
+    char steamId[32], key[48];
+    if (first > last || !GetClientSteamId64(client, steamId, sizeof(steamId)))
+        return;
+
+    if (g_StolenMilestones == null)
+        g_StolenMilestones = new StringMap();
+    for (int tier = first; tier <= last; tier++)
+    {
+        FormatEx(key, sizeof(key), "%s:%d", steamId, tier);
+        g_StolenMilestones.SetValue(key, GetTime() + 3600);
+    }
+}
+
+void PruneStolenMilestones()
+{
+    if (g_StolenMilestones == null)
+        return;
+    StringMapSnapshot keys = g_StolenMilestones.Snapshot();
+    char key[48];
+    int expires, now = GetTime();
+    for (int i = 0; i < keys.Length; i++)
+    {
+        keys.GetKey(i, key, sizeof(key));
+        if (g_StolenMilestones.GetValue(key, expires) && expires <= now)
+            g_StolenMilestones.Remove(key);
+    }
+    delete keys;
+}
+
+bool ShouldAnnounceMilestone(int client, int before, int after)
+{
+    int tier = after / BP_BALANCE_MILESTONE;
+    if (tier <= before / BP_BALANCE_MILESTONE)
+        return false;
+    char steamId[32], key[48];
+    if (g_StolenMilestones == null || !GetClientSteamId64(client, steamId, sizeof(steamId)))
+        return true;
+    FormatEx(key, sizeof(key), "%s:%d", steamId, tier);
+    int expires;
+    return !g_StolenMilestones.GetValue(key, expires) || expires <= GetTime();
 }
 
 void AnnounceBonusPointsMilestone(int client, int balance)
@@ -340,6 +383,7 @@ bool ApplyBonusPointsNow(int client, int points = 1, bool playSound = true, bool
             return false;
         int before = g_ClientBonusPoints[target];
         g_ClientBonusPoints[target] -= debit;
+        SuppressStolenMilestones(target, before, g_ClientBonusPoints[target]);
         LogBonusPointsDelta(target, -debit, before, g_ClientBonusPoints[target], type, client, false, false, 1.0, true);
     }
 
@@ -365,7 +409,7 @@ bool ApplyBonusPointsNow(int client, int points = 1, bool playSound = true, bool
         RecordCurrencySpend(client, -points, type, target);
     }
 
-    if (saveQueued && announceMilestone && points > 0 && CrossedBonusPointsMilestone(balanceBefore, g_ClientBonusPoints[client]))
+    if (saveQueued && announceMilestone && points > 0 && ShouldAnnounceMilestone(client, balanceBefore, g_ClientBonusPoints[client]))
     {
         AnnounceBonusPointsMilestone(client, g_ClientBonusPoints[client]);
     }
