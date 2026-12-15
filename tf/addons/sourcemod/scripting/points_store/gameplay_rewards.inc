@@ -66,7 +66,8 @@ float GameplayRewardDelay()
 
 void AwardGameplayReward(int client, const char[] type, int target, float delay = -1.0)
 {
-	if (!Client_IsHumanInGame(client))
+	// Weapons also fires kill forwards independently of WhaleTracker.
+	if (!Client_IsHumanInGame(client) || GameRules_GetRoundState() == RoundState_TeamWin)
 	{
 		return;
 	}
@@ -253,7 +254,8 @@ public void Event_GameplayRewardHeal(Event event, const char[] name, bool dontBr
 
 public void Event_GameplayRewardDeath(Event event, const char[] name, bool dontBroadcast)
 {
-	if ((event.GetInt("death_flags") & TF_DEATHFLAG_DEADRINGER) != 0)
+	if (GameRules_GetRoundState() == RoundState_TeamWin
+		|| (event.GetInt("death_flags") & TF_DEATHFLAG_DEADRINGER) != 0)
 	{
 		return;
 	}

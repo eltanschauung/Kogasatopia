@@ -1178,6 +1178,7 @@ public Action Event_PlayerDeath(Event hEvent, const char[] sEventName, bool dont
 	int attacker = GetClientOfUserId(hEvent.GetInt("attacker"));
 	Perk activePerk = g_hRollers.GetPerk(client);
 	if (activePerk != null && activePerk.Good && IsValidClient(attacker) && attacker != client
+		&& GameRules_GetRoundState() != RoundState_TeamWin
 		&& !IsFakeClient(attacker) && !IsFakeClient(client)
 		&& GetFeatureStatus(FeatureType_Native, "PointsStore_ApplyBonusPoints") == FeatureStatus_Available)
 	{

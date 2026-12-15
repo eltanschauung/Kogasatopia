@@ -1,7 +1,7 @@
 public void Event_BountyPlayerDeath(Event event, const char[] name, bool dontBroadcast)
 {
     int deathFlags = event.GetInt("death_flags");
-    if (deathFlags & TF_DEATHFLAG_DEADRINGER)
+    if (GameRules_GetRoundState() == RoundState_TeamWin || (deathFlags & TF_DEATHFLAG_DEADRINGER))
     {
         return;
     }
