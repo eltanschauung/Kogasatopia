@@ -26,6 +26,16 @@ def pcf(name):
 
 
 class RevisionTests(unittest.TestCase):
+    def test_tsurugi_camera_suppression(self):
+        path = Path(__file__).resolve().parents[2] / "tf" / REVISIONS[1]
+        root, _, _ = Element.parse(io.BytesIO(path.read_bytes()))
+        effects = {e.name: e for e in root["particleSystemDefinitions"].iter_elem()}
+        parent = effects["ba_tsurugi_blood_v2"]
+        ring = effects["ba_tsurugi_blood_v2_ring"]
+        self.assertIs(next(parent["children"].iter_elem())["child"].val_elem, ring)
+        for effect in (parent, ring):
+            self.assertEqual(effect["control point to disable rendering if it is the camera"].val_int, 1)
+
     def test_workshop_physical_basename(self):
         for name in ("workshop/koth_brine_rc3a.ugc2965195337",
                      "maps/workshop/koth_brine_rc3a.ugc2965195337.bsp",

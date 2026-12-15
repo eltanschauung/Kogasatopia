@@ -104,11 +104,11 @@ static void Probe_TestCacheFallback()
     for (int cls = 1; cls <= 9; cls++)
         Require(g_HatClassVariants[0][cls].particleReady,
             "fallback registers every validated class effect");
-    Require(g_HatClassVariants[1][1].particleReady, "fallback registers embedded effect");
+    Require(g_HatClassVariants[1][1].particleReady, "fallback registers Tsurugi effect");
     LogMessage("PASS: cache-dependent fallback registers valid effects; missing PCFs and absent effects rejected.");
 }
 
-public void OnPluginStart()
+public void OnMapStart()
 {
     KeyValues config = new KeyValues("CustomHats");
     char path[PLATFORM_MAX_PATH];
@@ -150,9 +150,9 @@ public void OnPluginStart()
     CustomHats_PrecacheParticles();
     int downloads = FindStringTable("downloadables");
     Probe_TestCacheFallback();
-    Require(FindStringIndex(downloads, "particles/kogasa_particles_r01.pcf") != INVALID_STRING_INDEX,
+    Require(FindStringIndex(downloads, "particles/kogasa_particles_r02.pcf") != INVALID_STRING_INDEX,
         "published revision downloaded");
-    for (int revision = 2; revision <= HAT_PARTICLE_REVISION_COUNT; revision++)
+    for (int revision = 1; revision <= HAT_PARTICLE_REVISION_COUNT; revision++)
     {
         char revisionPath[PLATFORM_MAX_PATH];
         Format(revisionPath, sizeof(revisionPath), "particles/kogasa_particles_r%02d.pcf", revision);
@@ -192,8 +192,15 @@ public void OnPluginStart()
         strcopy(g_HatClassVariants[0][cls].model, sizeof(g_HatClassVariants[][].model), probeModel);
         Require(CustomHats_VariantMatchesWearable(prop, 0, cls), "wearable variant identity");
     }
-    Require(g_HatClassVariants[1][1].particleReady && g_HatClassVariants[1][1].particleInModel,
-        "unchanged Tsurugi embedded particle");
+    for (int cls = 1; cls <= 9; cls++)
+    {
+        HatClassVariant halo;
+        halo = g_HatClassVariants[1][cls];
+        Require(halo.particleReady && !halo.particleInModel, "Tsurugi wearable emitter");
+        Require(halo.body == 5 && StrEqual(halo.particleAttachment, "halo_fx"), "Tsurugi halo body and attachment");
+        Require(halo.ownerCameraControlPoint == 1 && StrEqual(halo.particleEffect, "ba_tsurugi_blood_v2"),
+            "Tsurugi camera-safe effect");
+    }
     StringMap effects = new StringMap();
     CustomHats_IndexParticleFile(g_Hats[0].particleFile, effects);
     Require(CustomHats_PCFHasEffect(effects, g_Hats[0].particleFile, g_HatClassVariants[0][1].particleEffect), "class effect indexed");
@@ -227,6 +234,20 @@ public void OnPluginStart()
         Require(IsPlayerAlive(owner), "test client alive");
     }
     int cls = view_as<int>(TF2_GetPlayerClass(owner));
+    int haloProp = CreateEntityByName("prop_dynamic");
+    Require(haloProp > MaxClients, "shared halo entity");
+    DispatchKeyValue(haloProp, "model", g_Hats[1].model);
+    DispatchSpawn(haloProp);
+    SDKHook(haloProp, SDKHook_SetTransmit, Probe_BlockTransmit);
+    SetEntProp(haloProp, Prop_Send, "m_nBody", g_HatClassVariants[1][cls].body);
+    CustomHats_AttachParticle(owner, haloProp, 1);
+    int blood = EntRefToEntIndex(g_iHatParticleRef[haloProp]);
+    Require(blood > MaxClients && IsValidEntity(blood), "Tsurugi emitter created");
+    Require(GetEntPropEnt(blood, Prop_Data, "m_hMoveParent") == haloProp, "Tsurugi halo parent");
+    Require(GetEntPropEnt(blood, Prop_Send, "m_hControlPointEnts", 0) == owner, "Tsurugi camera CP1");
+    CustomHats_RemoveWearableParticle(haloProp);
+    RemoveEntity(haloProp);
+    LogMessage("PASS: Tsurugi body 5, halo_fx, emitter and owner camera CP1.");
     g_HatClassVariants[0][cls].particleInModel = true;
     CustomHats_AttachParticle(owner, prop, 0);
     Require(g_iHatParticleRef[prop] == INVALID_ENT_REFERENCE, "embedded duplicate avoided");
