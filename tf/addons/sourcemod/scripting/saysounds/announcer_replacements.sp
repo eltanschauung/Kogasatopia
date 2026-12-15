@@ -20,6 +20,7 @@ static void ReplaceRoundStartSiren(int index, int transitionSerial)
         return;
     }
     g_fLastRoundStartSirenTime = now;
+    Songs_Advance(SongStart);
 
     char replacement[PLATFORM_MAX_PATH];
     char groupName[MAX_GROUP_NAME];
@@ -349,6 +350,7 @@ public Action Event_BroadcastAudio(Event event, const char[] name, bool dontBroa
 
     if (isRoundResult)
     {
+        Songs_Advance(replacements == gReadyRoundWinReplacements ? SongWin : SongLoss);
         char currentMap[PLATFORM_MAX_PATH];
         GetCurrentMap(currentMap, sizeof(currentMap));
         LogMessage(

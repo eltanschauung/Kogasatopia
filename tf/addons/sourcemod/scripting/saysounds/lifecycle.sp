@@ -70,6 +70,8 @@ public void OnPluginStart()
     RegConsoleCmd("sm_opt", Command_ToggleSoundOpt);
     RegConsoleCmd("sm_optlist", Command_ListOptedInClients);
     RegConsoleCmd("sm_opts", Command_ShowGroupOptions);
+    RegConsoleCmd("sm_songs", Command_Songs);
+    RegConsoleCmd("sm_playlist", Command_Playlist);
     RegConsoleCmd("sm_touhouonly", Command_TouhouOnly);
     RegConsoleCmd("sm_pmonly", Command_ProjectMoonOnly);
     RegConsoleCmd("sm_sounds", Command_ListSounds);
@@ -284,6 +286,7 @@ public void OnConfigsExecuted()
 
 public void OnMapStart()
 {
+    Songs_ResetRotation();
     RespawnCountdown_Reset();
     Countdown_ResetMapReferences();
     g_bSirenFallbackPlayedThisRound = false;

@@ -1,5 +1,6 @@
 void LoadSaySoundConfig()
 {
+    Songs_ResetCatalog();
     gSoundMap.Clear();
     gSoundGroupMap.Clear();
     gAPIOnlyGroups.Clear();
@@ -259,19 +260,19 @@ public SMCResult Config_KeyValue(SMCParser parser, const char[] key, const char[
 {
     if (gConfigInRoundStartSirens)
     {
-        Config_ReplacementSound(value, gRoundStartSirenReplacements, gRoundStartSirenGroups);
+        Config_ReplacementSound(value, gRoundStartSirenReplacements, gRoundStartSirenGroups, SongStart, key);
         return SMCParse_Continue;
     }
 
     if (gConfigInRoundWinReplacements)
     {
-        Config_ReplacementSound(value, gRoundWinReplacements, gRoundWinGroups);
+        Config_ReplacementSound(value, gRoundWinReplacements, gRoundWinGroups, SongWin, key);
         return SMCParse_Continue;
     }
 
     if (gConfigInRoundLoseReplacements)
     {
-        Config_ReplacementSound(value, gRoundLoseReplacements, gRoundLoseGroups);
+        Config_ReplacementSound(value, gRoundLoseReplacements, gRoundLoseGroups, SongLoss, key);
         return SMCParse_Continue;
     }
 
@@ -457,7 +458,8 @@ static void Config_GroupAlias(const char[] key, const char[] value)
     gGroupAliases.SetString(aliasName, groupName);
 }
 
-static void Config_ReplacementSound(const char[] configuredPath, ArrayList replacements, ArrayList groups)
+static void Config_ReplacementSound(const char[] configuredPath, ArrayList replacements, ArrayList groups,
+    int category = -1, const char[] label = "")
 {
     char soundPath[PLATFORM_MAX_PATH];
     char groupName[MAX_GROUP_NAME];
@@ -476,6 +478,9 @@ static void Config_ReplacementSound(const char[] configuredPath, ArrayList repla
     }
 
     EnsureGroupRegistered(groupName);
+
+    if (category >= 0)
+        Songs_Register(category, soundPath, label);
 
     int index = replacements.FindString(soundPath);
     if (index == -1)
