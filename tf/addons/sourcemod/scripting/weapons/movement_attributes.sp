@@ -515,7 +515,8 @@ return false;
 
 char className[64];
 GetEntityClassname(weapon, className, sizeof(className));
-return StrEqual(className, MOVEMENT_DRAGONS_FURY_CLASSNAME, false);
+return StrEqual(className, MOVEMENT_DRAGONS_FURY_CLASSNAME, false)
+    || StrEqual(className, "tf_weapon_flamethrower", false);
 }
 
 void WeaponsMovement_SetAirblastThinkHook(int client, bool shouldHook)
