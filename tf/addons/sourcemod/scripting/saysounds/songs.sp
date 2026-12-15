@@ -14,13 +14,14 @@ void Songs_ResetRotation()
 }
 
 // A category has one shared position, never a separate roll per viewer.
-void Songs_Advance(int category)
+int Songs_BeginEvent(int category)
 {
     float now = GetGameTime();
+    // Split team broadcasts for one result must use the same cursor.
     if (category != SongStart && now - lastResult[category] <= ROUND_RESULT_PAIR_WINDOW)
-        return;
+        return songCursor[category] - 1;
     lastResult[category] = now;
-    songCursor[category]++;
+    return songCursor[category]++;
 }
 
 void Songs_ResetCatalog()
@@ -160,24 +161,27 @@ public int SongOptions(Menu menu, MenuAction action, int client, int item)
 }
 
 // Read-only: viewing a playlist never consumes an entry.
-static int NextSong(int client, int category, ArrayList paths, ArrayList groups)
+int NextSong(int client, int category, ArrayList paths, ArrayList groups, int cursor, float &volume)
 {
-    if (!paths.Length) return -1;
+    if (!paths.Length || !AreClientCookiesCached(client)) return -1;
     int[] eligible = new int[paths.Length];
     int count = 0;
     char path[PLATFORM_MAX_PATH], group[MAX_GROUP_NAME];
     Cookie cookie;
-    float volume;
+    float candidateVolume;
     for (int i = 0; i < paths.Length; i++)
     {
         paths.GetString(i, path, sizeof(path));
         groups.GetString(i, group, sizeof(group));
         if (songCookies[category].GetValue(path, cookie) && !cookie.GetInt(client)
-            && CanPlaySaySoundToClient(client, group, volume)
+            && CanPlaySaySoundToClient(client, group, candidateVolume)
             && CanClientUsePaidSaysoundGroup(client, group))
             eligible[count++] = i;
     }
-    return count ? eligible[songCursor[category] % count] : -1;
+    if (!count) return -1;
+    int index = eligible[cursor % count];
+    groups.GetString(index, group, sizeof(group));
+    return CanPlaySaySoundToClient(client, group, volume) ? index : -1;
 }
 
 public Action Command_Playlist(int client, int args)
@@ -190,7 +194,8 @@ public Action Command_Playlist(int client, int args)
     {
         ArrayList paths, groups;
         SongLists(category, paths, groups);
-        int index = NextSong(client, category, paths, groups);
+        float volume;
+        int index = NextSong(client, category, paths, groups, songCursor[category], volume);
         char song[144] = "None";
         if (index >= 0)
         {

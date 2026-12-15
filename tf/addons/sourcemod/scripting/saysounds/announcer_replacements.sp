@@ -1,15 +1,7 @@
-static void ReplaceRoundStartSiren(int index, int transitionSerial)
+static void ReplaceRoundStartSiren(int transitionSerial)
 {
     if (gReadyRoundStartSirenReplacements.Length == 0)
     {
-        return;
-    }
-
-    if (index < 0 || index >= gReadyRoundStartSirenReplacements.Length)
-    {
-        LogError("[SaySounds:Siren] Invalid replacement index %d for %d configured sounds.",
-            index,
-            gReadyRoundStartSirenReplacements.Length);
         return;
     }
 
@@ -20,12 +12,8 @@ static void ReplaceRoundStartSiren(int index, int transitionSerial)
         return;
     }
     g_fLastRoundStartSirenTime = now;
-    Songs_Advance(SongStart);
-
+    int cursor = Songs_BeginEvent(SongStart);
     char replacement[PLATFORM_MAX_PATH];
-    char groupName[MAX_GROUP_NAME];
-    gReadyRoundStartSirenReplacements.GetString(index, replacement, sizeof(replacement));
-    gReadyRoundStartSirenGroups.GetString(index, groupName, sizeof(groupName));
     int replacementRecipientCount = 0;
     int stockRecipientCount = 0;
     for (int client = 1; client <= MaxClients; client++)
@@ -36,7 +24,9 @@ static void ReplaceRoundStartSiren(int index, int transitionSerial)
         }
 
         float emitVolume;
-        if (!CanPlaySaySoundToClient(client, groupName, emitVolume))
+        int index = NextSong(client, SongStart, gReadyRoundStartSirenReplacements,
+            gReadyRoundStartSirenGroups, cursor, emitVolume);
+        if (index < 0)
         {
             g_bEmittingRoundStartSiren = true;
             g_iEmittingRoundStartSirenSerial = transitionSerial;
@@ -54,6 +44,7 @@ static void ReplaceRoundStartSiren(int index, int transitionSerial)
             continue;
         }
 
+        gReadyRoundStartSirenReplacements.GetString(index, replacement, sizeof(replacement));
         // The fixed entity/channel pair replaces the prior round-start sound.
         g_bEmittingRoundStartSiren = true;
         g_iEmittingRoundStartSirenSerial = transitionSerial;
@@ -84,11 +75,9 @@ static void ReplaceRoundStartSiren(int index, int transitionSerial)
     char currentMap[PLATFORM_MAX_PATH];
     GetCurrentMap(currentMap, sizeof(currentMap));
     LogMessage(
-        "[SaySounds:Siren] Played one replacement: %s (map %s, serial %d, index %d, timer entref %d, custom %d, stock %d).",
-        replacement,
+        "[SaySounds:Siren] Map %s, serial %d, timer entref %d, custom %d, stock %d.",
         currentMap,
         transitionSerial,
-        index,
         g_iPendingSetupSirenTimerRef,
         replacementRecipientCount,
         stockRecipientCount
@@ -105,15 +94,6 @@ void ScheduleRoundStartSirenReplacement()
         return;
     }
 
-    if (g_iNextRoundStartSirenIndex < 0)
-    {
-        g_iNextRoundStartSirenIndex = GetRandomInt(0, replacementCount - 1);
-    }
-    else if (g_iNextRoundStartSirenIndex >= replacementCount)
-    {
-        g_iNextRoundStartSirenIndex %= replacementCount;
-    }
-
     g_iRoundStartSirenTransitionSerial++;
     if (g_iRoundStartSirenTransitionSerial <= 0)
     {
@@ -122,72 +102,24 @@ void ScheduleRoundStartSirenReplacement()
 
     g_iPendingSetupSirenTimerRef = g_iTrackedSetupSirenTimerRef;
     g_iPendingRoundStartSirenSerial = g_iRoundStartSirenTransitionSerial;
-    g_iPendingRoundStartSirenIndex = g_iNextRoundStartSirenIndex;
     g_hRoundStartSirenTimer = CreateTimer(
         ROUND_START_SIREN_REPLACEMENT_DELAY,
         Timer_ReplaceRoundStartSiren,
-        g_iNextRoundStartSirenIndex,
-        TIMER_FLAG_NO_MAPCHANGE
-    );
-
-    char replacement[PLATFORM_MAX_PATH];
-    gReadyRoundStartSirenReplacements.GetString(
-        g_iPendingRoundStartSirenIndex,
-        replacement,
-        sizeof(replacement)
-    );
-    char currentMap[PLATFORM_MAX_PATH];
-    GetCurrentMap(currentMap, sizeof(currentMap));
-    LogMessage(
-        "[SaySounds:SirenTrace] Scheduled timer: map %s, serial %d, index %d, sample %s, timer entref %d.",
-        currentMap,
         g_iPendingRoundStartSirenSerial,
-        g_iPendingRoundStartSirenIndex,
-        replacement,
-        g_iPendingSetupSirenTimerRef
+        TIMER_FLAG_NO_MAPCHANGE
     );
 }
 
-public Action Timer_ReplaceRoundStartSiren(Handle timer, any data)
+public Action Timer_ReplaceRoundStartSiren(Handle timer, any serial)
 {
     if (timer != g_hRoundStartSirenTimer)
-    {
-        LogMessage(
-            "[SaySounds:SirenTrace] Rejected stale timer callback: payload index %d, pending serial %d, pending index %d, timer entref %d.",
-            data,
-            g_iPendingRoundStartSirenSerial,
-            g_iPendingRoundStartSirenIndex,
-            g_iPendingSetupSirenTimerRef
-        );
         return Plugin_Stop;
-    }
 
     g_hRoundStartSirenTimer = INVALID_HANDLE;
-    int replacementIndex = data;
-    int transitionSerial = g_iPendingRoundStartSirenSerial;
-    LogMessage(
-        "[SaySounds:SirenTrace] Firing timer: serial %d, payload index %d, pending index %d, timer entref %d.",
-        transitionSerial,
-        replacementIndex,
-        g_iPendingRoundStartSirenIndex,
-        g_iPendingSetupSirenTimerRef
-    );
-    ReplaceRoundStartSiren(replacementIndex, transitionSerial);
-
-    int replacementCount = gReadyRoundStartSirenReplacements.Length;
-    if (replacementCount > 0)
-    {
-        g_iNextRoundStartSirenIndex = (replacementIndex + 1) % replacementCount;
-    }
-    else
-    {
-        g_iNextRoundStartSirenIndex = -1;
-    }
-
+    ReplaceRoundStartSiren(serial);
     ScheduleRoundStartAutoCountdownRestore();
     g_iPendingSetupSirenTimerRef = INVALID_ENT_REFERENCE;
     g_iPendingRoundStartSirenSerial = 0;
-    g_iPendingRoundStartSirenIndex = -1;
     g_bPendingSirenFallback = false;
     return Plugin_Stop;
 }
@@ -197,9 +129,8 @@ void CancelRoundStartSirenTimer()
     if (g_hRoundStartSirenTimer != INVALID_HANDLE)
     {
         LogMessage(
-            "[SaySounds:SirenTrace] Cancelled pending timer: serial %d, index %d, timer entref %d.",
+            "[SaySounds:SirenTrace] Cancelled pending timer: serial %d, timer entref %d.",
             g_iPendingRoundStartSirenSerial,
-            g_iPendingRoundStartSirenIndex,
             g_iPendingSetupSirenTimerRef
         );
         delete g_hRoundStartSirenTimer;
@@ -208,7 +139,6 @@ void CancelRoundStartSirenTimer()
 
     g_iPendingSetupSirenTimerRef = INVALID_ENT_REFERENCE;
     g_iPendingRoundStartSirenSerial = 0;
-    g_iPendingRoundStartSirenIndex = -1;
     g_bPendingSirenFallback = false;
 }
 
@@ -255,52 +185,6 @@ void CancelRoundStartSirenTimers()
     }
 }
 
-void ResetRoundResultPairing()
-{
-    g_iActiveRoundResultReplacementIndex = -1;
-    g_fRoundResultSelectionTime = -9999.0;
-}
-
-static bool CanPairRoundResultReplacements()
-{
-    return gReadyRoundWinReplacements.Length > 0
-        && gReadyRoundWinReplacements.Length == gReadyRoundLoseReplacements.Length;
-}
-
-static int GetPairedRoundResultReplacementIndex()
-{
-    int replacementCount = gReadyRoundWinReplacements.Length;
-    float now = GetGameTime();
-    if (g_iActiveRoundResultReplacementIndex >= 0
-        && g_iActiveRoundResultReplacementIndex < replacementCount
-        && now >= g_fRoundResultSelectionTime
-        && now - g_fRoundResultSelectionTime <= ROUND_RESULT_PAIR_WINDOW)
-    {
-        return g_iActiveRoundResultReplacementIndex;
-    }
-
-    if (g_iNextRoundResultReplacementIndex < 0)
-    {
-        g_iNextRoundResultReplacementIndex = GetRandomInt(0, replacementCount - 1);
-    }
-    else if (g_iNextRoundResultReplacementIndex >= replacementCount)
-    {
-        g_iNextRoundResultReplacementIndex %= replacementCount;
-    }
-
-    g_iActiveRoundResultReplacementIndex = g_iNextRoundResultReplacementIndex;
-    g_iNextRoundResultReplacementIndex =
-        (g_iActiveRoundResultReplacementIndex + 1) % replacementCount;
-    g_fRoundResultSelectionTime = now;
-    g_iRoundResultSelectionSerial++;
-    if (g_iRoundResultSelectionSerial <= 0)
-    {
-        g_iRoundResultSelectionSerial = 1;
-    }
-
-    return g_iActiveRoundResultReplacementIndex;
-}
-
 public Action Event_BroadcastAudio(Event event, const char[] name, bool dontBroadcast)
 {
     char stockSound[64];
@@ -308,18 +192,18 @@ public Action Event_BroadcastAudio(Event event, const char[] name, bool dontBroa
 
     ArrayList replacements;
     ArrayList groups;
-    bool isRoundResult = false;
+    int category = -1;
     if (StrEqual(stockSound, STOCK_ROUND_WIN_SOUND))
     {
         replacements = gReadyRoundWinReplacements;
         groups = gReadyRoundWinGroups;
-        isRoundResult = true;
+        category = SongWin;
     }
     else if (StrEqual(stockSound, STOCK_ROUND_LOSE_SOUND))
     {
         replacements = gReadyRoundLoseReplacements;
         groups = gReadyRoundLoseGroups;
-        isRoundResult = true;
+        category = SongLoss;
     }
     else if (StrEqual(stockSound, STOCK_OVERTIME_SOUND)
         || StrEqual(stockSound, STOCK_CP_SUCCESS)
@@ -339,31 +223,14 @@ public Action Event_BroadcastAudio(Event event, const char[] name, bool dontBroa
     }
 
     int team = event.GetInt("team");
-    bool pairedSelection = isRoundResult && CanPairRoundResultReplacements();
-    int index = pairedSelection
-        ? GetPairedRoundResultReplacementIndex()
-        : GetRandomInt(0, replacements.Length - 1);
-    char replacement[PLATFORM_MAX_PATH];
-    char groupName[MAX_GROUP_NAME];
-    replacements.GetString(index, replacement, sizeof(replacement));
-    groups.GetString(index, groupName, sizeof(groupName));
-
-    if (isRoundResult)
+    int cursor, miscIndex;
+    char replacement[PLATFORM_MAX_PATH], groupName[MAX_GROUP_NAME];
+    if (category >= 0)
+        cursor = Songs_BeginEvent(category);
+    else
     {
-        Songs_Advance(replacements == gReadyRoundWinReplacements ? SongWin : SongLoss);
-        char currentMap[PLATFORM_MAX_PATH];
-        GetCurrentMap(currentMap, sizeof(currentMap));
-        LogMessage(
-            "[SaySounds:RoundResult] map %s, stock %s, paired %d, serial %d, index %d, sample %s, win count %d, loss count %d.",
-            currentMap,
-            stockSound,
-            pairedSelection,
-            pairedSelection ? g_iRoundResultSelectionSerial : 0,
-            index,
-            replacement,
-            gReadyRoundWinReplacements.Length,
-            gReadyRoundLoseReplacements.Length
-        );
+        miscIndex = GetRandomInt(0, replacements.Length - 1);
+        groups.GetString(miscIndex, groupName, sizeof(groupName));
     }
 
     bool sentToClient = false;
@@ -379,11 +246,15 @@ public Action Event_BroadcastAudio(Event event, const char[] name, bool dontBroa
 
         sentToClient = true;
         float emitVolume;
-        if (!CanPlaySaySoundToClient(client, groupName, emitVolume))
+        int index = category >= 0
+            ? NextSong(client, category, replacements, groups, cursor, emitVolume)
+            : (CanPlaySaySoundToClient(client, groupName, emitVolume) ? miscIndex : -1);
+        if (index < 0)
         {
             EmitGameSoundToClient(client, stockSound);
             continue;
         }
+        replacements.GetString(index, replacement, sizeof(replacement));
 
         EmitSoundToClient(
             client,

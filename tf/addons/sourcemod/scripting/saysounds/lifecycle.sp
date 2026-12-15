@@ -296,7 +296,6 @@ public void OnMapStart()
     CancelCountdownMonitorTimer();
     ResetRoundStartSirenTracking();
     ResetRoundStartSirenRoundFallback();
-    ResetRoundResultPairing();
     g_fLastRoundStartSirenTime = -9999.0;
     PrecacheConfiguredSounds();
     SaySounds_StartCountdownMonitor();
@@ -309,5 +308,4 @@ public void OnMapEnd()
     CancelRoundStartSirenTimers();
     ResetRoundStartSirenTracking();
     ResetRoundStartSirenRoundFallback();
-    ResetRoundResultPairing();
 }
