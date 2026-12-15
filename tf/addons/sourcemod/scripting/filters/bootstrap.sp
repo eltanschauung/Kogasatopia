@@ -101,7 +101,7 @@ static void Filters_RegisterCookies()
 {
     g_hCookieFilterWhitelist = RegClientCookie("filter_filterwhitelist", "Player is whitelisted from word filters only", CookieAccess_Protected);
     g_hCookieredlist = RegClientCookie("filter_redlist", "Player cannot hear blacklisted clients", CookieAccess_Protected);
-    g_hCookieMuteArchivedSpeakers = RegClientCookie("filters_mute_parsee", "Player does not receive Parsee or Memoman messages", CookieAccess_Protected);
+    g_hCookieMuteArchivedSpeakers = RegClientCookie("filters_mute_parsee_v2", "Player does not receive Parsee or Memoman messages", CookieAccess_Protected);
     g_hCookieMuteMode = RegClientCookie("filters_mute_mode", "Hide chat from players this client has muted", CookieAccess_Protected);
 }
 

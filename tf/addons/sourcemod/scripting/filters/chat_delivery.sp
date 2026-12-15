@@ -20,7 +20,7 @@ bool Filters_ShouldReceiveChat(int receiver, int sender)
     return (sender > 0 && sender <= MaxClients && g_PlayerState[sender].isredlisted);
 }
 
-void Filters_PrintToChatAll(const char[] message, bool skipArchivedMuted = false)
+void Filters_PrintToChatAll(const char[] message, bool skipArchivedMuted = false, bool serverAuthored = false)
 {
     for (int i = 1; i <= MaxClients; i++)
     {
@@ -32,7 +32,15 @@ void Filters_PrintToChatAll(const char[] message, bool skipArchivedMuted = false
         {
             continue;
         }
-        CPrintToChat(i, "%s", message);
+        // MoreColors defaults to the recipient as author. Robot chat has no player sender.
+        if (serverAuthored)
+        {
+            Filters_PrintRecreatedChat(i, 0, message);
+        }
+        else
+        {
+            CPrintToChat(i, "%s", message);
+        }
     }
 }
 

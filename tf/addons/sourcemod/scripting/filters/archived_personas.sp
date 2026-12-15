@@ -612,7 +612,7 @@ static void Filters_RenderArchivedSpeakerMessage(ArchivedSpeaker speaker,
     }
     else if (skipUserId == 0)
     {
-        Filters_PrintToChatAll(output, true);
+        Filters_PrintToChatAll(output, true, speaker == ArchivedSpeaker_Parsee);
     }
     else if (skipUserId < 0)
     {
