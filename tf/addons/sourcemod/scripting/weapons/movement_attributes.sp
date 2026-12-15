@@ -488,7 +488,7 @@ void WeaponsMovement_ConfigureAirblastTracking(int client, int weapon)
 if (!g_WeaponsMovementEnabled
 || !WeaponsMovement_IsLivingClient(client)
 || TF2_GetPlayerClass(client) != TFClass_Pyro
-|| !WeaponsMovement_IsAirblastJumpWeapon(weapon))
+|| WeaponsMovement_GetAirblastJumpVelocity(weapon) <= 0.0)
 {
 WeaponsMovement_StopAirblastTracking(client);
 return;
@@ -504,19 +504,26 @@ GetEntPropFloat(weapon, Prop_Send, "m_flNextSecondaryAttack");
 WeaponsMovement_SetAirblastThinkHook(client, true);
 }
 
-bool WeaponsMovement_IsAirblastJumpWeapon(int weapon)
+float WeaponsMovement_GetAirblastJumpVelocity(int weapon)
 {
 if (!Weapons_IsValidWeaponEntity(weapon)
-|| !HasEntProp(weapon, Prop_Send, "m_flNextSecondaryAttack")
-|| TF2CustAttr_GetInt(weapon, ATTR_AIRBLAST_JUMP, 0) <= 0)
+|| !HasEntProp(weapon, Prop_Send, "m_flNextSecondaryAttack"))
 {
-return false;
+return 0.0;
 }
+
+float speed = TF2CustAttr_GetFloat(weapon, ATTR_AIRBLAST_JUMP, 0.0);
+if (!(speed > 0.0))
+return 0.0;
 
 char className[64];
 GetEntityClassname(weapon, className, sizeof(className));
-return StrEqual(className, MOVEMENT_DRAGONS_FURY_CLASSNAME, false)
-    || StrEqual(className, "tf_weapon_flamethrower", false);
+if (!StrEqual(className, MOVEMENT_DRAGONS_FURY_CLASSNAME, false)
+    && !StrEqual(className, "tf_weapon_flamethrower", false))
+return 0.0;
+
+// Legacy boolean entries use the server cvar. Other positive values are units/sec.
+return speed == 1.0 ? g_WeaponsMovementAirblastVelocity : speed;
 }
 
 void WeaponsMovement_SetAirblastThinkHook(int client, bool shouldHook)
@@ -570,7 +577,8 @@ return;
 }
 
 int weapon = EntRefToEntIndex(g_WeaponsMovementAirblastWeaponRef[client]);
-if (!WeaponsMovement_IsAirblastJumpWeapon(weapon)
+float jumpVelocity = WeaponsMovement_GetAirblastJumpVelocity(weapon);
+if (jumpVelocity <= 0.0
 || GetEntPropEnt(client, Prop_Send, "m_hActiveWeapon") != weapon)
 {
 WeaponsMovement_StopAirblastTracking(client);
@@ -604,7 +612,7 @@ float impulse[3];
 float velocity[3];
 GetClientEyeAngles(client, eyeAngles);
 GetAngleVectors(eyeAngles, impulse, NULL_VECTOR, NULL_VECTOR);
-ScaleVector(impulse, -g_WeaponsMovementAirblastVelocity);
+ScaleVector(impulse, -jumpVelocity);
 GetEntPropVector(client, Prop_Data, "m_vecVelocity", velocity);
 AddVectors(velocity, impulse, velocity);
 TeleportEntity(client, NULL_VECTOR, NULL_VECTOR, velocity);
