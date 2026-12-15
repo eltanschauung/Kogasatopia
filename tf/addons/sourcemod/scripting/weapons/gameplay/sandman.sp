@@ -122,7 +122,23 @@ public MRESReturn SandmanPreJI_ApplyBallImpactEffectOnVictim_Pre(int entity, DHo
 	}
 
 	int victim = parameters.Get(1);
-	if (!Weapons_IsClientInGame(victim) || !SandmanPreJI_IsEnabledProjectile(entity))
+	if (!Weapons_IsClientInGame(victim) || !SandmanPreJI_IsStunBall(entity))
+		return MRES_Ignored;
+
+	// Score the impact independently of whether the optional stun runs.
+	float spawned = entity < MAX_TRACKED_ENTITIES ? g_flProjectileSpawnTime[entity] : 0.0;
+	if (spawned > 0.0 && GetGameTime() - spawned >= SandmanPreJI_GetMaxStunFlightTime())
+	{
+		int attacker = GetProjectileOwner(entity);
+		if (Weapons_IsClientInGame(attacker) && !IsFakeClient(attacker) && !IsFakeClient(victim)
+			&& attacker != victim && GetClientTeam(attacker) != GetClientTeam(victim))
+		{
+			FireSandmanMoonshot(attacker, victim);
+			PrintCenterTextAll("%N moonshot %N!", attacker, victim);
+		}
+	}
+
+	if (!SandmanPreJI_IsEnabledProjectile(entity))
 	{
 		return MRES_Ignored;
 	}
@@ -208,14 +224,6 @@ public MRESReturn SandmanPreJI_StunPlayer_Pre(Address sharedAddress, DHookParam 
 	{
 		stunDuration += 1.0;
 		stunFlags = TF_STUNFLAGS_BIGBONK;
-
-		int attacker = GetEntPropEnt(inflictor, Prop_Send, "m_hOwnerEntity");
-		if (Weapons_IsClientInGame(attacker) && !IsFakeClient(attacker) && !IsFakeClient(victim)
-			&& attacker != victim && GetClientTeam(attacker) != GetClientTeam(victim))
-		{
-			FireSandmanMoonshot(attacker, victim);
-			PrintCenterTextAll("%N moonshot %N!", attacker, victim);
-		}
 	}
 
 	parameters.Set(1, stunDuration);
