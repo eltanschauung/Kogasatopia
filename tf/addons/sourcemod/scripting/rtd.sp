@@ -46,7 +46,7 @@
 #define FREEZECAM_DELAY		2.0
 #define FREEZECAM_DURATION	5.0
 #define FIREWORK_SELF_COST 25
-#define FIREWORK_TARGET_COST 50
+#define FIREWORK_TARGET_COST 150
 #define RTD_SUCCESS_SAYSOUNDS "power0,power1,se_option,tan01,se_kira01,kira00,se_kira00"
 #define RTD_DEATH_SAYSOUND "pichuun"
 
