@@ -566,3 +566,30 @@ public Action Command_PlaySpecificSound(int client, int args)
     if (!debugAccess) g_fNextAllowedSound[client] = GetGameTime() + DEFAULT_COOLDOWN;
     return Plugin_Handled;
 }
+
+// Index the same unique list as the menu, including announcer-only entries.
+// Admin diagnostics do not count toward player popularity statistics.
+public Action Command_TestNextSound(int client, int args)
+{
+    if (!gConfigLoaded || !gCommandNames.Length)
+    {
+        ReplyToCommand(client, "[SaySounds] No sounds are registered.");
+        return Plugin_Handled;
+    }
+
+    int count = gCommandNames.Length;
+    int index = g_NextSaySoundTest[client] % count;
+    char name[MAX_COMMAND_NAME], path[PLATFORM_MAX_PATH], group[MAX_GROUP_NAME];
+    gCommandNames.GetString(index, name, sizeof(name));
+    if (!GetCommandSoundData(name, path, sizeof(path), group, sizeof(group)))
+    {
+        ReplyToCommand(client, "[SaySounds] Unable to resolve %s.", name);
+        return Plugin_Handled;
+    }
+
+    g_NextSaySoundTest[client] = (index + 1) % count;
+    bool played = PlaySaySoundToTarget(0, path, group);
+    ReplyToCommand(client, "[SaySounds] %d/%d %s (%s)%s", index + 1, count, name, group,
+        played ? "" : " - no eligible listeners");
+    return Plugin_Handled;
+}

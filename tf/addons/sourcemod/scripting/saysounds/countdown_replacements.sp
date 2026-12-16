@@ -494,7 +494,8 @@ static void ReplaceControlPointUnlockWarning(int controlPoint, int warningIndex)
     {
         float volume;
         if (!Countdown_CanEmitToClient(client, groupName, volume)) continue;
-        EmitSoundToClient(client, replacement, client, SNDCHAN_VOICE_BASE, SNDLEVEL_NONE, SND_NOFLAGS, volume);
+        if (FindCharInString(replacement, '@') != -1) PlayBank(client, replacement, volume);
+        else EmitSoundToClient(client, replacement, client, SNDCHAN_VOICE_BASE, SNDLEVEL_NONE, SND_NOFLAGS, volume);
         recipients++;
     }
     char currentMap[PLATFORM_MAX_PATH];
@@ -525,7 +526,8 @@ void ReplaceControlPointEnabled(int controlPoint, bool stopStock)
             for (int i = 0; i < sizeof(gStockControlPointEnabledSounds); i++)
                 StopSound(client, SNDCHAN_VOICE_BASE, gStockControlPointEnabledSounds[i]);
         }
-        EmitSoundToClient(client, replacement, client, SNDCHAN_VOICE_BASE, SNDLEVEL_NONE, SND_NOFLAGS, volume);
+        if (FindCharInString(replacement, '@') != -1) PlayBank(client, replacement, volume);
+        else EmitSoundToClient(client, replacement, client, SNDCHAN_VOICE_BASE, SNDLEVEL_NONE, SND_NOFLAGS, volume);
         recipients++;
     }
     char currentMap[PLATFORM_MAX_PATH];
@@ -552,7 +554,8 @@ static void ReplaceCountdownWarning(int warningIndex, bool finalCountdown)
         if (GetClientFromSerial(serial) != client || !IsClientInGame(client)) continue;
         if (custom)
         {
-            EmitSoundToClient(client, replacement, client, SNDCHAN_VOICE_BASE, SNDLEVEL_NONE, SND_NOFLAGS, volume);
+            if (FindCharInString(replacement, '@') != -1) PlayBank(client, replacement, volume);
+            else EmitSoundToClient(client, replacement, client, SNDCHAN_VOICE_BASE, SNDLEVEL_NONE, SND_NOFLAGS, volume);
             replacementRecipients++;
         }
         else

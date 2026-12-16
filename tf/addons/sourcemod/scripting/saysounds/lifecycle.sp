@@ -25,6 +25,8 @@ bool CanDebugSaySounds(int client)
         && CheckCommandAccess(client, "sm_admin", ADMFLAG_GENERIC);
 }
 
+int g_NextSaySoundTest[MAXPLAYERS + 1];
+
 public void OnPluginStart()
 {
     gSoundMap = new StringMap();
@@ -97,6 +99,7 @@ public void OnPluginStart()
     RegConsoleCmd("sm_diesound", Command_SetDeathSound);
     RegConsoleCmd("sm_deathsound", Command_SetDeathSound);
     RegConsoleCmd("sm_killsound", Command_SetKillSound);
+    RegAdminCmd("saysound_test", Command_TestNextSound, ADMFLAG_GENERIC, "Play the next registered SaySound.");
     RegConsoleCmd("sm_saysound", Command_PlaySpecificSound);
     LoadSaySoundConfig();
     AddCommandListener(ChatCommandListener, "say");
@@ -236,6 +239,7 @@ void SaySounds_ResetClientPreferences(int client)
 
 public void OnClientPutInServer(int client)
 {
+    g_NextSaySoundTest[client] = 0;
     SaySounds_ResetClientPreferences(client);
     if (AreClientCookiesCached(client))
     {

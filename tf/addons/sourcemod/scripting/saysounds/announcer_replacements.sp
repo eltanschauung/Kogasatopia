@@ -45,6 +45,11 @@ static void ReplaceRoundStartSiren(int transitionSerial)
         }
 
         gReadyRoundStartSirenReplacements.GetString(index, replacement, sizeof(replacement));
+        if (FindCharInString(replacement, '@') != -1)
+        {
+            if (PlayBank(client, replacement, emitVolume)) replacementRecipientCount++;
+            continue;
+        }
         // The fixed entity/channel pair replaces the prior round-start sound.
         g_bEmittingRoundStartSiren = true;
         g_iEmittingRoundStartSirenSerial = transitionSerial;
