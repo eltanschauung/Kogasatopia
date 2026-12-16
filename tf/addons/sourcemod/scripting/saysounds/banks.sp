@@ -1,4 +1,4 @@
-// group|file.mp3@offset_ms,duration_ms. Keep the descriptor for selection and statistics.
+// group|file.mp3@offset_ms,duration_ms[,volume_percent]. Keep the descriptor for selection and statistics.
 // Keep the first two bank voices off the player's item and body channels.
 // Reserve player channels for bursts that exceed both world voices.
 #define BANK_SLOTS 4
@@ -6,7 +6,7 @@ static float deadline[MAXPLAYERS+1][BANK_SLOTS];
 static char activeBank[MAXPLAYERS+1][BANK_SLOTS][PLATFORM_MAX_PATH];
 static int pendingBanks;
 
-bool ParseBank(const char[] spec, char[] file, int size, int &start, int &duration)
+bool ParseBank(const char[] spec, char[] file, int size, int &start, int &duration, int &percent = 100)
 {
     int at = FindCharInString(spec, '@', true);
     if (at <= 0 || at >= size) return false;
@@ -15,7 +15,17 @@ bool ParseBank(const char[] spec, char[] file, int size, int &start, int &durati
     if (!n || spec[at+1+n] != ',') return false;
     int pos = at+2+n;
     int len = StringToIntEx(spec[pos], duration);
-    return len > 0 && !spec[pos+len] && start >= 0 && start <= 10000 && duration > 0 && duration <= 41000;
+    if (!len) return false;
+    pos += len;
+    percent = 100;
+    if (spec[pos] == ',')
+    {
+        pos++;
+        len = StringToIntEx(spec[pos], percent);
+        if (!len || percent < 1 || percent > 100) return false;
+        pos += len;
+    }
+    return !spec[pos] && start >= 0 && start <= 10000 && duration > 0 && duration <= 41000;
 }
 
 void CacheSaySample(const char[] spec)
@@ -76,8 +86,9 @@ public void OnGameFrame()
 bool PlayBank(int client, const char[] spec, float volume)
 {
     char file[PLATFORM_MAX_PATH];
-    int start, duration;
-    if (!ParseBank(spec, file, sizeof(file), start, duration)) return false;
+    int start, duration, percent;
+    if (!ParseBank(spec, file, sizeof(file), start, duration, percent)) return false;
+    volume *= percent / 100.0;
     int slot = SelectBankSlot(client);
     // A new emission on an occupied pair replaces its previous clip. Do not
     // queue a separate stop that could arrive after the replacement.
