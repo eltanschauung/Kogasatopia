@@ -602,15 +602,15 @@
             }
             "SchemaAttributes"
             {
-                "linux" "472"
+                "linux" "508"
             }
             "SchemaAttributeById"
             {
-                "linux" "544"
+                "linux" "580"
             }
             "SchemaAttributeNames"
             {
-                "linux" "508"
+                "linux" "544"
             }
             "IsViewModelFlipped"
             {
