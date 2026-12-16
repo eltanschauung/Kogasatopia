@@ -255,6 +255,11 @@ public Action Event_BroadcastAudio(Event event, const char[] name, bool dontBroa
             continue;
         }
         replacements.GetString(index, replacement, sizeof(replacement));
+        if (FindCharInString(replacement, '@') != -1)
+        {
+            PlayBank(client, replacement, emitVolume);
+            continue;
+        }
 
         EmitSoundToClient(
             client,
@@ -443,6 +448,12 @@ public Action AnnouncementReplacement_NormalSoundHook(
             && !IsFakeClient(client)
             && CanPlaySaySoundToClient(client, groupName, clientVolume))
         {
+            if (FindCharInString(replacement, '@') != -1)
+            {
+                if (PlayBank(client, replacement, volume * clientVolume)) customRecipientCount++;
+                else clients[stockRecipientCount++] = client;
+                continue;
+            }
             EmitSoundToClient(
                 client,
                 replacement,
@@ -555,6 +566,11 @@ public Action Timer_ReplaceClientCaptureWarning(Handle timer, any capturingTeam)
         }
 
         StopClientCaptureWarningSounds(client);
+        if (FindCharInString(replacement, '@') != -1)
+        {
+            PlayBank(client, replacement, emitVolume);
+            continue;
+        }
         EmitSoundToClient(
             client,
             replacement,

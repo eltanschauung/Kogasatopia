@@ -479,8 +479,19 @@ static void Config_ReplacementSound(const char[] configuredPath, ArrayList repla
 
     EnsureGroupRegistered(groupName);
 
+    // Optional original path keeps the song preference cookie across repacks.
     if (category >= 0)
-        Songs_Register(category, soundPath, label);
+    {
+        char identity[PLATFORM_MAX_PATH];
+        int split = FindCharInString(soundPath, '|');
+        if (split > 0 && FindCharInString(soundPath, '@') != -1)
+        {
+            strcopy(identity, sizeof(identity), soundPath[split+1]);
+            soundPath[split] = '\0';
+        }
+        else strcopy(identity, sizeof(identity), soundPath);
+        Songs_Register(category, soundPath, label, identity);
+    }
 
     int index = replacements.FindString(soundPath);
     if (index == -1)
@@ -511,12 +522,21 @@ static void PrecacheReplacementSounds(
     {
         replacements.GetString(i, soundPath, sizeof(soundPath));
         groups.GetString(i, groupName, sizeof(groupName));
-        FormatEx(downloadPath, sizeof(downloadPath), "sound/%s", soundPath);
+        char file[PLATFORM_MAX_PATH];
+        int offset, duration;
+        if (FindCharInString(soundPath, '@') == -1)
+            strcopy(file, sizeof(file), soundPath);
+        else if (!ParseBank(soundPath, file, sizeof(file), offset, duration))
+        {
+            LogError("Invalid replacement clip: %s", soundPath);
+            continue;
+        }
+        FormatEx(downloadPath, sizeof(downloadPath), "sound/%s", file);
 
         // Clients may download the sample exclusively from FastDL. The server
         // only needs its precache/download-table entries, not a local audio copy.
         AddFileToDownloadsTable(downloadPath);
-        if (PrecacheSound(soundPath, true))
+        if (PrecacheSound(file, true))
         {
             readyReplacements.PushString(soundPath);
             readyGroups.PushString(groupName);

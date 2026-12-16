@@ -56,7 +56,7 @@ void Songs_ResetCatalog()
     delete store;
 }
 
-void Songs_Register(int category, const char[] path, const char[] label)
+void Songs_Register(int category, const char[] path, const char[] label, const char[] identity)
 {
     songNames[category].SetString(path, label);
     Cookie cookie;
@@ -64,8 +64,8 @@ void Songs_Register(int category, const char[] path, const char[] label)
 
     // Keep cookie names short and stable even when config entries move.
     int hash = 5381;
-    for (int i = 0; path[i]; i++)
-        hash = hash * 33 + path[i];
+    for (int i = 0; identity[i]; i++)
+        hash = hash * 33 + identity[i];
     char key[32];
     FormatEx(key, sizeof(key), "ss_song_%d_%08x", category, hash);
     cookie = new Cookie(key, "Disabled round song", CookieAccess_Private);
