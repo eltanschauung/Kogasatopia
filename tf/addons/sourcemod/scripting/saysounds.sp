@@ -181,6 +181,7 @@ const float DEFAULT_COOLDOWN = 5.0;
 const float ADMIN_COOLDOWN = 1.0;
 const int MAX_SOUND_OPTIONS = 16;
 
+#include "saysounds/banks.sp"
 #include "saysounds/songs.sp"
 #include "saysounds/lifecycle.sp"
 #include "saysounds/announcer_replacements.sp"

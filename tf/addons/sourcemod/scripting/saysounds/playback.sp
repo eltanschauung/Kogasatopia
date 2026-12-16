@@ -552,6 +552,7 @@ static bool EmitSaySoundToClient(int client, const char[] soundPath, float emitV
         return false;
     }
 
+    if (FindCharInString(soundPath, '@') != -1) return PlayBank(client, soundPath, emitVolume);
     EmitSoundToClient(client, soundPath, client, SNDCHAN_AUTO, SNDLEVEL_NORMAL, SND_NOFLAGS, emitVolume, SNDPITCH_NORMAL);
     return true;
 }

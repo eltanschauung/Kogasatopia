@@ -237,7 +237,7 @@ static bool PlayWeaponKillSaySoundForOthers(int attacker, int victim, DeathEvent
 
     // Weapon-attribute broadcasts historically had no initiating client.
     sound.initiator = 0;
-    PrecacheSound(sound.path, true);
+    CacheSaySample(sound.path);
     if (PlayDeathEventSaySoundToOthers(sound, victim, attacker))
         return true;
 

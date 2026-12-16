@@ -125,6 +125,7 @@ void SaySounds_StartCountdownMonitor()
 
 public void OnPluginEnd()
 {
+    ClearBanks();
     CancelCountdownMonitorTimer();
     CancelRoundStartSirenTimers();
     ResetRoundStartSirenRoundFallback();
@@ -263,6 +264,7 @@ public void OnClientCookiesCached(int client)
 
 public void OnClientDisconnect(int client)
 {
+    ClearBanks(client);
     RespawnCountdown_Clear(client);
     SaveVolumePreference(client);
     SaveDeathSoundPreference(client);
@@ -303,6 +305,7 @@ public void OnMapStart()
 
 public void OnMapEnd()
 {
+    ClearBanks();
     g_bHudSetupSirenTimerSeenThisMap = false;
     CancelCountdownMonitorTimer();
     CancelRoundStartSirenTimers();

@@ -546,7 +546,7 @@ void PrecacheConfiguredSounds()
             continue;
         }
 
-        PrecacheSound(soundPath, true);
+        CacheSaySample(soundPath);
     }
 
     PrecacheReplacementSounds(
