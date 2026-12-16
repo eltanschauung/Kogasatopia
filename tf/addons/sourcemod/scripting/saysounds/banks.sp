@@ -6,7 +6,7 @@ static float deadline[MAXPLAYERS+1][BANK_SLOTS];
 static char activeBank[MAXPLAYERS+1][BANK_SLOTS][PLATFORM_MAX_PATH];
 static int pendingBanks;
 
-bool ParseBank(const char[] spec, char[] file, int size, int &start, int &duration, int &percent = 100)
+bool ParseBank(const char[] spec, char[] file, int size, int &start, int &duration, float &percent = 100.0)
 {
     int at = FindCharInString(spec, '@', true);
     if (at <= 0 || at >= size) return false;
@@ -17,12 +17,12 @@ bool ParseBank(const char[] spec, char[] file, int size, int &start, int &durati
     int len = StringToIntEx(spec[pos], duration);
     if (!len) return false;
     pos += len;
-    percent = 100;
+    percent = 100.0;
     if (spec[pos] == ',')
     {
         pos++;
-        len = StringToIntEx(spec[pos], percent);
-        if (!len || percent < 1 || percent > 100) return false;
+        len = StringToFloatEx(spec[pos], percent);
+        if (!len || !(percent >= 1.0 && percent <= 100.0)) return false;
         pos += len;
     }
     return !spec[pos] && start >= 0 && start <= 10000 && duration > 0 && duration <= 41000;
@@ -86,7 +86,8 @@ public void OnGameFrame()
 bool PlayBank(int client, const char[] spec, float volume)
 {
     char file[PLATFORM_MAX_PATH];
-    int start, duration, percent;
+    int start, duration;
+    float percent;
     if (!ParseBank(spec, file, sizeof(file), start, duration, percent)) return false;
     volume *= percent / 100.0;
     int slot = SelectBankSlot(client);
