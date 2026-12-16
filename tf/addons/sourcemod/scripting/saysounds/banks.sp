@@ -1,6 +1,9 @@
 // group|file.mp3@offset_ms,duration_ms. Keep the descriptor for selection and statistics.
-static float deadline[MAXPLAYERS+1][2];
-static char activeBank[MAXPLAYERS+1][2][PLATFORM_MAX_PATH];
+// Keep the first two bank voices off the player's item and body channels.
+// Reserve player channels for bursts that exceed both world voices.
+#define BANK_SLOTS 4
+static float deadline[MAXPLAYERS+1][BANK_SLOTS];
+static char activeBank[MAXPLAYERS+1][BANK_SLOTS][PLATFORM_MAX_PATH];
 static int pendingBanks;
 
 bool ParseBank(const char[] spec, char[] file, int size, int &start, int &duration)
@@ -24,13 +27,33 @@ void CacheSaySample(const char[] spec)
     else LogError("Invalid bank clip: %s", spec);
 }
 
+static int SelectBankSlot(int client)
+{
+    int earliest = 0;
+    for (int i = 0; i < BANK_SLOTS; i++)
+    {
+        if (deadline[client][i] == 0.0) return i;
+        if (deadline[client][i] < deadline[client][earliest]) earliest = i;
+    }
+    return earliest;
+}
+
+static void EmitBank(int client, int slot, int flags, float volume, float when)
+{
+    int source = slot < 2 ? SOUND_FROM_WORLD : client;
+    int channel = slot % 2 == 0 ? SNDCHAN_ITEM : SNDCHAN_BODY;
+    // World sounds must be non-spatial. Only this listener receives the event.
+    EmitSoundToClient(client, activeBank[client][slot], source, channel, SNDLEVEL_NONE,
+        flags, volume, SNDPITCH_NORMAL, -1, NULL_VECTOR, NULL_VECTOR, true, when);
+}
+
 static void StopBank(int client, int slot, bool send)
 {
     if (!deadline[client][slot]) return;
     deadline[client][slot] = 0.0;
     pendingBanks--;
     if (send && IsClientInGame(client))
-        EmitSoundToClient(client, activeBank[client][slot], client, 3+slot, SNDLEVEL_NORMAL, SND_STOP, 0.0);
+        EmitBank(client, slot, SND_STOP, 0.0, 0.0);
 }
 
 void ClearBanks(int client = 0)
@@ -38,7 +61,7 @@ void ClearBanks(int client = 0)
     if (!pendingBanks) return;
     for (int c=1; c<=MaxClients; c++)
         if (!client || c == client)
-            for (int i=0; i<2; i++) StopBank(c, i, !client);
+            for (int i=0; i<BANK_SLOTS; i++) StopBank(c, i, !client);
 }
 
 public void OnGameFrame()
@@ -46,7 +69,7 @@ public void OnGameFrame()
     if (!pendingBanks) return;
     float now = GetGameTime();
     for (int c=1; c<=MaxClients; c++)
-        for (int i=0; i<2; i++)
+        for (int i=0; i<BANK_SLOTS; i++)
             if (deadline[c][i] > 0.0 && now >= deadline[c][i]) StopBank(c, i, true);
 }
 
@@ -55,15 +78,16 @@ bool PlayBank(int client, const char[] spec, float volume)
     char file[PLATFORM_MAX_PATH];
     int start, duration;
     if (!ParseBank(spec, file, sizeof(file), start, duration)) return false;
-    int slot = deadline[client][0] <= deadline[client][1] ? 0 : 1;
-    StopBank(client, slot, true);
+    int slot = SelectBankSlot(client);
+    // A new emission on an occupied pair replaces its previous clip. Do not
+    // queue a separate stop that could arrive after the replacement.
+    StopBank(client, slot, false);
     float now = GetGameTime();
     float when = start ? now-start/1000.0 : 0.0;
     if (start && when == 0.0) when = 0.001;
     strcopy(activeBank[client][slot], PLATFORM_MAX_PATH, file);
     deadline[client][slot] = now + duration/1000.0;
     pendingBanks++;
-    EmitSoundToClient(client, file, client, 3+slot, SNDLEVEL_NORMAL, start ? SND_DELAY : SND_NOFLAGS,
-        volume, SNDPITCH_NORMAL, -1, NULL_VECTOR, NULL_VECTOR, true, when);
+    EmitBank(client, slot, start ? SND_DELAY : SND_NOFLAGS, volume, when);
     return true;
 }

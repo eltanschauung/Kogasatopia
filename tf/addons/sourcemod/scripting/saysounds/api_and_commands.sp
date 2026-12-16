@@ -555,7 +555,11 @@ public Action Command_PlaySpecificSound(int client, int args)
         return Plugin_Handled;
     }
 
-    if (PlaySaySoundToTarget(0, path, groupName))
+    bool played = PlaySaySoundToTarget(0, path, groupName);
+    if (debugAccess)
+        ReplyToCommand(client, "[SaySounds] %s (%s) %s", selectedCommand, path,
+            played ? "sent to eligible listeners" : "no eligible listeners");
+    if (played)
     {
         LogSaySoundUsage("saysound_used", client, 0, selectedCommand, path, groupName, fromGroup, sourceGroup, false, "command");
     }
