@@ -61,8 +61,9 @@ Action ChatCommandListener(int client, const char[] command, int argc)
     char sourceGroup[MAX_GROUP_NAME];
     bool fromGroup = false;
     bool restricted = false;
+    bool debugAccess = CanDebugSaySounds(client);
     bool paidRestricted = false;
-    if (!GetCommandSoundDataForClientEx(initiator, commandName, soundPath, sizeof(soundPath), groupName, sizeof(groupName), restricted, paidRestricted, selectedCommand, sizeof(selectedCommand), fromGroup, sourceGroup, sizeof(sourceGroup)))
+    if (!GetCommandSoundDataForClientEx(initiator, commandName, soundPath, sizeof(soundPath), groupName, sizeof(groupName), restricted, paidRestricted, selectedCommand, sizeof(selectedCommand), fromGroup, sourceGroup, sizeof(sourceGroup), debugAccess, debugAccess))
     {
         if (restricted)
         {
@@ -81,7 +82,7 @@ Action ChatCommandListener(int client, const char[] command, int argc)
 
     float now = GetGameTime();
 
-    if (initiator != -1)
+    if (!debugAccess && initiator != -1)
     {
         if (g_fNextAllowedSound[initiator] > now)
         {

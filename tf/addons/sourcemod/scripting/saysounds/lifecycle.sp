@@ -17,6 +17,14 @@ public APLRes AskPluginLoad2(Handle self, bool late, char[] error, int errlen)
     return APLRes_Success;
 }
 
+static ConVar debugPlayback;
+
+bool CanDebugSaySounds(int client)
+{
+    return debugPlayback.BoolValue && !IsFakeClient(client)
+        && CheckCommandAccess(client, "sm_admin", ADMFLAG_GENERIC);
+}
+
 public void OnPluginStart()
 {
     gSoundMap = new StringMap();
@@ -54,6 +62,9 @@ public void OnPluginStart()
     gReadyUnlockReplacements = new ArrayList(ByteCountToCells(PLATFORM_MAX_PATH));
     gReadyUnlockGroups = new ArrayList(ByteCountToCells(MAX_GROUP_NAME));
 
+    debugPlayback = CreateConVar("saysounds_debug", "0",
+        "Allow admins to bypass shop, API-only group and cooldown checks for manual playback.",
+        FCVAR_NONE, true, 0.0, true, 1.0);
     g_hForce = CreateConVar("saysounds_force", "0", "Force everyone to hear saysounds");
     g_hForcedGroups = CreateConVar(
         "sm_saysounds_forced_groups",

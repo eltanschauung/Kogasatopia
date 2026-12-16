@@ -527,8 +527,9 @@ public Action Command_PlaySpecificSound(int client, int args)
     char sourceGroup[MAX_GROUP_NAME];
     bool fromGroup = false;
     bool restricted = false;
+    bool debugAccess = CanDebugSaySounds(client);
     bool paidRestricted = false;
-    if (!GetCommandSoundDataForClientEx(client, arg, path, sizeof(path), groupName, sizeof(groupName), restricted, paidRestricted, selectedCommand, sizeof(selectedCommand), fromGroup, sourceGroup, sizeof(sourceGroup)))
+    if (!GetCommandSoundDataForClientEx(client, arg, path, sizeof(path), groupName, sizeof(groupName), restricted, paidRestricted, selectedCommand, sizeof(selectedCommand), fromGroup, sourceGroup, sizeof(sourceGroup), debugAccess, debugAccess))
     {
         if (restricted)
         {
@@ -547,7 +548,7 @@ public Action Command_PlaySpecificSound(int client, int args)
     }
 
     float now = GetGameTime();
-    if (g_fNextAllowedSound[client] > now)
+    if (!debugAccess && g_fNextAllowedSound[client] > now)
     {
         float remaining = g_fNextAllowedSound[client] - now;
         PrintToChat(client, "[SaySounds] Please wait %.1f seconds before triggering another sound.", remaining);
@@ -558,6 +559,6 @@ public Action Command_PlaySpecificSound(int client, int args)
     {
         LogSaySoundUsage("saysound_used", client, 0, selectedCommand, path, groupName, fromGroup, sourceGroup, false, "command");
     }
-    g_fNextAllowedSound[client] = GetGameTime() + DEFAULT_COOLDOWN;
+    if (!debugAccess) g_fNextAllowedSound[client] = GetGameTime() + DEFAULT_COOLDOWN;
     return Plugin_Handled;
 }
