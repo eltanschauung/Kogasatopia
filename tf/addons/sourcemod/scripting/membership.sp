@@ -3,16 +3,74 @@
 #include <sourcemod>
 #include <server_mail>
 
-public Plugin myinfo = { name = "Kogasatopia memberships", author = "Kogasatopia", description = "Steam membership and donation mail", version = "1.0" };
+public Plugin myinfo = { name = "Kogasatopia memberships", author = "Kogasatopia", description = "Steam membership and donation mail", version = "1.1" };
 
 Database store;
 bool connecting;
 bool polling;
 StringMap pending;
 
+// Keys are verified SteamID64s, never reusable client slots.
+// Each value holds the vote-only level and its absolute expiration time.
+StringMap voteLevels;
+bool loadingLevels;
+
+public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int errMax)
+{
+    RegPluginLibrary("membership");
+    CreateNative("Membership_GetVoteLevel", Native_GetVoteLevel);
+    return APLRes_Success;
+}
+
+public any Native_GetVoteLevel(Handle plugin, int numParams)
+{
+    int client = GetNativeCell(1);
+    char steam[32];
+    int grant[2];
+    if (client < 1 || client > MaxClients || !IsClientInGame(client) || IsFakeClient(client)
+        || voteLevels == null || !GetClientAuthId(client, AuthId_SteamID64, steam, sizeof(steam))
+        || !voteLevels.GetArray(steam, grant, sizeof(grant)) || grant[1] <= GetTime())
+        return 0;
+    return grant[0];
+}
+
+void RefreshVoteLevels()
+{
+    if (loadingLevels) return;
+    loadingLevels = true;
+    store.Query(LoadedVoteLevels,
+        "SELECT steam, CASE tier WHEN 'loodie' THEN 1 WHEN 'daniel' THEN 1 WHEN 'nigel' THEN 2 ELSE 0 END, "
+        ... "LEAST(until_ts, refreshed + 3600, UNIX_TIMESTAMP() + 60) FROM kg_members "
+        ... "WHERE status='active' AND suspended=0 AND until_ts>UNIX_TIMESTAMP() "
+        ... "AND refreshed>UNIX_TIMESTAMP()-3600 "
+        ... "AND EXISTS (SELECT 1 FROM kg_environment WHERE singleton=1 AND mode_name='live')");
+}
+
+public void LoadedVoteLevels(Database db, DBResultSet rows, const char[] error, any data)
+{
+    loadingLevels = false;
+    if (rows == null || error[0])
+    {
+        voteLevels.Clear();
+        LogError("Membership vote level refresh failed");
+        return;
+    }
+    voteLevels.Clear();
+    char steam[32];
+    int grant[2];
+    while (rows.FetchRow())
+    {
+        rows.FetchString(0, steam, sizeof(steam));
+        grant[0] = rows.FetchInt(1);
+        grant[1] = rows.FetchInt(2);
+        if (grant[0] > 0) voteLevels.SetArray(steam, grant, sizeof(grant));
+    }
+}
+
 public void OnPluginStart()
 {
     pending = new StringMap();
+    voteLevels = new StringMap();
     RegConsoleCmd("sm_membership", Membership);
     CreateTimer(20.0, Poll, _, TIMER_REPEAT);
     Poll(null);
@@ -30,6 +88,7 @@ public Action Poll(Handle timer)
     }
     else if (!polling)
     {
+        RefreshVoteLevels();
         polling = true;
         store.Query(Rewards, "SELECT id,steam,gems FROM kg_rewards WHERE mail_id IS NULL AND EXISTS (SELECT 1 FROM kg_environment WHERE singleton=1 AND mode_name='live') ORDER BY id LIMIT 30");
     }
@@ -54,6 +113,7 @@ public void Rewards(Database db, DBResultSet rows, const char[] error, any data)
     if (rows == null)
     {
         LogError("Membership queue read failed");
+        voteLevels.Clear();
         delete store;
         return;
     }
@@ -116,7 +176,7 @@ public void ShowMembership(Database db, DBResultSet rows, const char[] error, an
     }
     char tier[32];
     rows.FetchString(0, tier, sizeof(tier));
-    if (StrEqual(tier, "loodie")) PrintToChat(client, "Your membership • The Loodie Plan");
-    else if (StrEqual(tier, "daniel")) PrintToChat(client, "Your membership • The Daniel Plan");
-    else if (StrEqual(tier, "nigel")) PrintToChat(client, "Your membership • The Nigel & Onyx Plan");
+    if (StrEqual(tier, "loodie")) PrintToChat(client, "Your membership • The Loodie Plan (subscriber1, 2x vote weight)");
+    else if (StrEqual(tier, "daniel")) PrintToChat(client, "Your membership • The Daniel Plan (subscriber1, 2x vote weight)");
+    else if (StrEqual(tier, "nigel")) PrintToChat(client, "Your membership • The Nigel & Onyx Plan (subscriber2, 3x vote weight)");
 }

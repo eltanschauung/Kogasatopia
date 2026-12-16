@@ -10,6 +10,7 @@
 
 #undef REQUIRE_PLUGIN
 #include <adminsdb_api>
+#include <membership_votes>
 #include <filters_api>
 #include <dgm_api>
 #include <points_store_api>
@@ -97,6 +98,7 @@ public Plugin myinfo =
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int errMax)
 {
     MarkNativeAsOptional("AdminsDB_GetClientWhitelistLevel");
+    MarkNativeAsOptional("Membership_GetVoteLevel");
     MarkNativeAsOptional("Filters_GetChatName");
     MarkNativeAsOptional("PointsStore_AreBonusPointsLoaded");
     MarkNativeAsOptional("PointsStore_GetBonusPoints");
@@ -1015,7 +1017,7 @@ static int GetVoteMenuClientVoteWeight(int client)
         level = AdminsDB_GetClientWhitelistLevel(client);
     }
 
-    int weight = 1 + level;
+    int weight = 1 + Membership_EffectiveVoteLevel(client, level);
     return weight > 0 ? weight : 0;
 }
 

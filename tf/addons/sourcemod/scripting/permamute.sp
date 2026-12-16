@@ -29,6 +29,7 @@
 #undef REQUIRE_PLUGIN
 #include <adminmenu>
 #include <adminsdb_api>
+#include <membership_votes>
 #include <points_store_api>
 #include <filters_api>
 #define REQUIRE_PLUGIN
@@ -100,6 +101,7 @@ public Plugin:myinfo = {
 
 public APLRes:AskPluginLoad2(Handle:myself, bool:late, String:error[], errMax) {
     MarkNativeAsOptional("AdminsDB_GetClientWhitelistLevel");
+    MarkNativeAsOptional("Membership_GetVoteLevel");
     MarkNativeAsOptional("PointsStore_AreBonusPointsLoaded");
     MarkNativeAsOptional("PointsStore_GetBonusPoints");
     MarkNativeAsOptional("PointsStore_SpendBonusPoints");
@@ -1209,7 +1211,7 @@ stock GetVoteMuteClientVoteWeight(client) {
         level = AdminsDB_GetClientWhitelistLevel(client);
     }
 
-    new weight = 1 + level;
+    new weight = 1 + Membership_EffectiveVoteLevel(client, level);
     return weight > 0 ? weight : 0;
 }
 
