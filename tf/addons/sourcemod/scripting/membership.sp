@@ -76,20 +76,28 @@ public void LoadedVoteLevels(Database db, DBResultSet rows, const char[] error, 
     }
 }
 
-// The mail reminder waits thirty seconds on a playing team, then retries
-// every five seconds. A donation is never gated by headcount or daily cookies.
-int readyAt[MAXPLAYERS + 1];
+// Per-player deadlines avoid waiting for an unrelated global polling phase.
+#define DONATION_JOIN_DELAY 2.0
+#define DONATION_RETRY 3.0
+float readyAt[MAXPLAYERS + 1];
+float nextCheck[MAXPLAYERS + 1];
+
+void ScheduleDonation(int client, bool playing)
+{
+    readyAt[client] = playing ? GetGameTime() + DONATION_JOIN_DELAY : 0.0;
+    nextCheck[client] = readyAt[client];
+}
 bool queryingDonations;
 
 public void OnMapStart()
 {
     for (int client = 1; client <= MaxClients; client++)
-        readyAt[client] = IsClientInGame(client) && GetClientTeam(client) >= 2 ? GetTime() + 30 : 0;
+        ScheduleDonation(client, IsClientInGame(client) && GetClientTeam(client) >= 2);
 }
 
 public void OnClientDisconnect(int client)
 {
-    readyAt[client] = 0;
+    ScheduleDonation(client, false);
 }
 
 public void DonationTeam(Event event, const char[] name, bool dontBroadcast)
@@ -97,13 +105,13 @@ public void DonationTeam(Event event, const char[] name, bool dontBroadcast)
     int client = GetClientOfUserId(event.GetInt("userid"));
     if (!client) return;
     int team = event.GetInt("team");
-    if (team != 2 && team != 3) readyAt[client] = 0;
-    else if (!readyAt[client]) readyAt[client] = GetTime() + 30;
+    if (team != 2 && team != 3) ScheduleDonation(client, false);
+    else if (!readyAt[client]) ScheduleDonation(client, true);
 }
 
 bool DonationReady(int client)
 {
-    if (client <= 0 || !readyAt[client] || GetTime() < readyAt[client]
+    if (client <= 0 || !readyAt[client] || GetGameTime() < readyAt[client]
         || !IsClientInGame(client) || IsFakeClient(client) || !AreClientCookiesCached(client))
         return false;
     int team = GetClientTeam(client);
@@ -117,6 +125,8 @@ public Action PollDonations(Handle timer)
     char ids[(MAXPLAYERS+1)*24], steam[32], entry[32];
     for (int client = 1; client <= MaxClients; client++)
     {
+        if (!nextCheck[client] || GetGameTime() < nextCheck[client]) continue;
+        nextCheck[client] = GetGameTime() + DONATION_RETRY;
         if (!DonationReady(client) || !Kogasa_GetClientSteamId64(client, steam, sizeof(steam))
             || !Kogasa_IsSteamId64(steam)) continue;
         FormatEx(entry, sizeof(entry), "%s'%s'", ids[0] ? "," : "", steam);
@@ -162,7 +172,7 @@ public void OnPluginStart()
     voteLevels = new StringMap();
     RegConsoleCmd("sm_membership", Membership);
     HookEvent("player_team", DonationTeam);
-    CreateTimer(5.0, PollDonations, _, TIMER_REPEAT);
+    CreateTimer(0.1, PollDonations, _, TIMER_REPEAT);
     CreateTimer(20.0, Poll, _, TIMER_REPEAT);
     Poll(null);
 }
