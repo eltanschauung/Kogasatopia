@@ -48,7 +48,7 @@ void RefreshVoteLevels()
     if (loadingLevels) return;
     loadingLevels = true;
     store.Query(LoadedVoteLevels,
-        "SELECT steam, CASE tier WHEN 'loodie' THEN 1 WHEN 'daniel' THEN 1 WHEN 'nigel' THEN 2 ELSE 0 END, "
+        "SELECT steam, CASE tier WHEN 'loodie20' THEN 1 WHEN 'daniel10' THEN 1 WHEN 'loodie' THEN 1 WHEN 'daniel' THEN 1 WHEN 'nigel' THEN 2 ELSE 0 END, "
         ... "LEAST(until_ts, refreshed + 3600, UNIX_TIMESTAMP() + 60) FROM kg_members "
         ... "WHERE status='active' AND suspended=0 AND until_ts>UNIX_TIMESTAMP() "
         ... "AND refreshed>UNIX_TIMESTAMP()-3600 "
@@ -167,8 +167,8 @@ void AnnounceDonation(int client, int dollars)
         char plan[128];
         switch (dollars)
         {
-            case 10: strcopy(plan, sizeof(plan), "\x07FFFFFFTh\x071E90FFe \x07FFFFFFLo\x071E90FFod\x07FFFFFFie\x071E90FF P\x07FF4040atri\x07FFFFFFot P\x07FF4040lan");
-            case 20: strcopy(plan, sizeof(plan), "{orange}The Daniel Plan");
+            case 20: strcopy(plan, sizeof(plan), "\x07FFFFFFTh\x071E90FFe \x07FFFFFFLo\x071E90FFod\x07FFFFFFie\x071E90FF P\x07FF4040atri\x07FFFFFFot P\x07FF4040lan");
+            case 10: strcopy(plan, sizeof(plan), "{orange}The Daniel Plan");
             case 40: strcopy(plan, sizeof(plan), "{axis}The Nigel and Onyx Plan");
         }
         PublicChat_AllEx(client, "%s[Shop] %s{default} just subscribed to %s!{default} %s",
@@ -325,7 +325,7 @@ public void ShowMembership(Database db, DBResultSet rows, const char[] error, an
     }
     char tier[32];
     rows.FetchString(0, tier, sizeof(tier));
-    if (StrEqual(tier, "loodie")) PrintToChat(client, "Your membership • The Loodie Plan (subscriber1, 2x vote weight)");
-    else if (StrEqual(tier, "daniel")) PrintToChat(client, "Your membership • The Daniel Plan (subscriber1, 2x vote weight)");
+    if (StrEqual(tier, "loodie") || StrEqual(tier, "loodie20")) PrintToChat(client, "Your membership • The Loodie Patriot Plan (subscriber1, 2x vote weight)");
+    else if (StrEqual(tier, "daniel") || StrEqual(tier, "daniel10")) PrintToChat(client, "Your membership • The Daniel Plan (subscriber1, 2x vote weight)");
     else if (StrEqual(tier, "nigel")) PrintToChat(client, "Your membership • The Nigel & Onyx Plan (subscriber2, 3x vote weight)");
 }
