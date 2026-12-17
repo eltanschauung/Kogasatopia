@@ -11,7 +11,7 @@
 #include <saysounds>
 #define REQUIRE_PLUGIN
 
-public Plugin myinfo = { name = "Kogasatopia memberships", author = "Kogasatopia", description = "Steam membership and donation mail", version = "1.2" };
+public Plugin myinfo = { name = "Kogasatopia memberships", author = "Kogasatopia", description = "Steam membership and donation mail", version = "1.3" };
 
 Database store;
 bool connecting;
@@ -136,8 +136,8 @@ public Action PollDonations(Handle timer)
 
     char sql[4096];
     FormatEx(sql, sizeof(sql),
-        "SELECT id,steam,gems FROM kg_rewards WHERE mail_id IS NULL AND LEFT(source_id,3)='pi_' "
-        ... "AND steam IN (%s) AND gems IN (2500,10000) "
+        "SELECT id,steam,gems FROM kg_rewards WHERE mail_id IS NULL AND ((LEFT(source_id,3)='pi_' AND gems IN (2500,10000)) "
+        ... "OR (LEFT(source_id,3)='in_' AND first_invoice=1 AND gems IN (1000,2000,4000))) AND steam IN (%s) "
         ... "AND NOT EXISTS (SELECT 1 FROM mail_bans WHERE steamid64=BINARY kg_rewards.steam) "
         ... "AND EXISTS (SELECT 1 FROM kg_environment WHERE singleton=1 AND mode_name='live') ORDER BY id LIMIT 30", ids);
     queryingDonations = true;
@@ -159,9 +159,24 @@ void AnnounceDonation(int client, int dollars)
         || !Filters_GetChatName(client, name, sizeof(name)) || !name[0])
         FormatEx(name, sizeof(name), "{teamcolor}%N", client);
 
-    bool large = dollars >= 50;
-    PublicChat_AllEx(client, "%s[Shop] %s{default} just donated {gold}$%d!{default} %s",
-        tag, name, dollars, large ? "{axis}Holy shit!!!" : "Thank you so much!");
+    bool subscription = dollars == 10 || dollars == 20 || dollars == 40;
+    bool large = dollars >= 50 || dollars == 40;
+    if (subscription)
+    {
+        // BuildAmericaName's 12 segments for this fixed title, combining adjacent identical colors.
+        char plan[128];
+        switch (dollars)
+        {
+            case 10: strcopy(plan, sizeof(plan), "\x07FFFFFFTh\x071E90FFe \x07FFFFFFLo\x071E90FFod\x07FFFFFFie\x071E90FF P\x07FF4040atri\x07FFFFFFot P\x07FF4040lan");
+            case 20: strcopy(plan, sizeof(plan), "{orange}The Daniel Plan");
+            case 40: strcopy(plan, sizeof(plan), "{axis}The Nigel and Onyx Plan");
+        }
+        PublicChat_AllEx(client, "%s[Shop] %s{default} just subscribed to %s!{default} %s",
+            tag, name, plan, large ? "{axis}Holy Shit!!!" : "Thank you so much!");
+    }
+    else
+        PublicChat_AllEx(client, "%s[Shop] %s{default} just donated {gold}$%d!{default} %s",
+            tag, name, dollars, large ? "{axis}Holy shit!!!" : "Thank you so much!");
     if (!SaySounds_TryPlayCommand(0, large ? "holyshit" : "xp_levelup", true, true))
         LogError("Donation sound unavailable");
 }
@@ -191,7 +206,7 @@ public Action Poll(Handle timer)
     {
         RefreshVoteLevels();
         polling = true;
-        store.Query(Rewards, "SELECT id,steam,gems FROM kg_rewards WHERE mail_id IS NULL AND LEFT(source_id,3)='in_' AND gems IN (1000,2000,4000) AND EXISTS (SELECT 1 FROM kg_environment WHERE singleton=1 AND mode_name='live') ORDER BY id LIMIT 30");
+        store.Query(Rewards, "SELECT id,steam,gems FROM kg_rewards WHERE mail_id IS NULL AND LEFT(source_id,3)='in_' AND first_invoice=0 AND gems IN (1000,2000,4000) AND EXISTS (SELECT 1 FROM kg_environment WHERE singleton=1 AND mode_name='live') ORDER BY id LIMIT 30");
     }
     return Plugin_Continue;
 }
@@ -232,7 +247,7 @@ public void Rewards(Database db, DBResultSet rows, const char[] error, any data)
         int client = data ? Kogasa_FindClientBySteamId64(steam) : 0;
         if (data && !DonationReady(client)) continue;
 
-        // Queue time, authenticated session serial and USD value (zero for invoices).
+        // Queue time, authenticated session serial and USD value (zero for renewals).
         int info[3];
         if (pending.GetArray(key, info, sizeof(info)) && GetTime() - info[0] < 120)
             continue;
