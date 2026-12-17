@@ -2,8 +2,16 @@
 #pragma newdecls required
 #include <sourcemod>
 #include <server_mail>
+#include <clientprefs>
+#include <multicolors>
+#include <public_messages>
+#include "include/steam_identity.inc"
+#undef REQUIRE_PLUGIN
+#include <filters_api>
+#include <saysounds>
+#define REQUIRE_PLUGIN
 
-public Plugin myinfo = { name = "Kogasatopia memberships", author = "Kogasatopia", description = "Steam membership and donation mail", version = "1.1" };
+public Plugin myinfo = { name = "Kogasatopia memberships", author = "Kogasatopia", description = "Steam membership and donation mail", version = "1.2" };
 
 Database store;
 bool connecting;
@@ -17,6 +25,7 @@ bool loadingLevels;
 
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int errMax)
 {
+    MarkNativeAsOptional("Filters_GetChatName");
     RegPluginLibrary("membership");
     CreateNative("Membership_GetVoteLevel", Native_GetVoteLevel);
     return APLRes_Success;
@@ -67,11 +76,93 @@ public void LoadedVoteLevels(Database db, DBResultSet rows, const char[] error, 
     }
 }
 
+// The mail reminder waits thirty seconds on a playing team, then retries
+// every five seconds. A donation is never gated by headcount or daily cookies.
+int readyAt[MAXPLAYERS + 1];
+bool queryingDonations;
+
+public void OnMapStart()
+{
+    for (int client = 1; client <= MaxClients; client++)
+        readyAt[client] = IsClientInGame(client) && GetClientTeam(client) >= 2 ? GetTime() + 30 : 0;
+}
+
+public void OnClientDisconnect(int client)
+{
+    readyAt[client] = 0;
+}
+
+public void DonationTeam(Event event, const char[] name, bool dontBroadcast)
+{
+    int client = GetClientOfUserId(event.GetInt("userid"));
+    if (!client) return;
+    int team = event.GetInt("team");
+    if (team != 2 && team != 3) readyAt[client] = 0;
+    else if (!readyAt[client]) readyAt[client] = GetTime() + 30;
+}
+
+bool DonationReady(int client)
+{
+    if (client <= 0 || !readyAt[client] || GetTime() < readyAt[client]
+        || !IsClientInGame(client) || IsFakeClient(client) || !AreClientCookiesCached(client))
+        return false;
+    int team = GetClientTeam(client);
+    return team == 2 || team == 3;
+}
+
+public Action PollDonations(Handle timer)
+{
+    if (store == null || queryingDonations) return Plugin_Continue;
+    // Filter before LIMIT so offline donors cannot block another server.
+    char ids[(MAXPLAYERS+1)*24], steam[32], entry[32];
+    for (int client = 1; client <= MaxClients; client++)
+    {
+        if (!DonationReady(client) || !Kogasa_GetClientSteamId64(client, steam, sizeof(steam))
+            || !Kogasa_IsSteamId64(steam)) continue;
+        FormatEx(entry, sizeof(entry), "%s'%s'", ids[0] ? "," : "", steam);
+        StrCat(ids, sizeof(ids), entry);
+    }
+    if (!ids[0]) return Plugin_Continue;
+
+    char sql[4096];
+    FormatEx(sql, sizeof(sql),
+        "SELECT id,steam,gems FROM kg_rewards WHERE mail_id IS NULL AND LEFT(source_id,3)='pi_' "
+        ... "AND steam IN (%s) AND gems IN (2500,10000) "
+        ... "AND NOT EXISTS (SELECT 1 FROM mail_bans WHERE steamid64=BINARY kg_rewards.steam) "
+        ... "AND EXISTS (SELECT 1 FROM kg_environment WHERE singleton=1 AND mode_name='live') ORDER BY id LIMIT 30", ids);
+    queryingDonations = true;
+    store.Query(Rewards, sql, 1);
+    return Plugin_Continue;
+}
+
+void AnnounceDonation(int client, int dollars)
+{
+    char tag[40] = "{cyan}", raw[32], name[256];
+    ConVar color = FindConVar("sm_points_store_currency_color");
+    if (color != null)
+    {
+        color.GetString(raw, sizeof(raw));
+        TrimString(raw);
+        if (raw[0]) FormatEx(tag, sizeof(tag), "{%s}", raw);
+    }
+    if (GetFeatureStatus(FeatureType_Native, "Filters_GetChatName") != FeatureStatus_Available
+        || !Filters_GetChatName(client, name, sizeof(name)) || !name[0])
+        FormatEx(name, sizeof(name), "{teamcolor}%N", client);
+
+    bool large = dollars >= 50;
+    PublicChat_AllEx(client, "%s[Shop] %s{default} just donated {gold}$%d!{default} %s",
+        tag, name, dollars, large ? "{axis}Holy shit!!!" : "Thank you so much!");
+    if (!SaySounds_TryPlayCommand(0, large ? "holyshit" : "xp_levelup", true, true))
+        LogError("Donation sound unavailable");
+}
+
 public void OnPluginStart()
 {
     pending = new StringMap();
     voteLevels = new StringMap();
     RegConsoleCmd("sm_membership", Membership);
+    HookEvent("player_team", DonationTeam);
+    CreateTimer(5.0, PollDonations, _, TIMER_REPEAT);
     CreateTimer(20.0, Poll, _, TIMER_REPEAT);
     Poll(null);
 }
@@ -90,7 +181,7 @@ public Action Poll(Handle timer)
     {
         RefreshVoteLevels();
         polling = true;
-        store.Query(Rewards, "SELECT id,steam,gems FROM kg_rewards WHERE mail_id IS NULL AND EXISTS (SELECT 1 FROM kg_environment WHERE singleton=1 AND mode_name='live') ORDER BY id LIMIT 30");
+        store.Query(Rewards, "SELECT id,steam,gems FROM kg_rewards WHERE mail_id IS NULL AND LEFT(source_id,3)='in_' AND gems IN (1000,2000,4000) AND EXISTS (SELECT 1 FROM kg_environment WHERE singleton=1 AND mode_name='live') ORDER BY id LIMIT 30");
     }
     return Plugin_Continue;
 }
@@ -109,7 +200,9 @@ public void Connected(Database db, const char[] error, any data)
 
 public void Rewards(Database db, DBResultSet rows, const char[] error, any data)
 {
-    polling = false;
+    if (data) queryingDonations = false;
+    else polling = false;
+    if (store == null || db == null || !store.IsSameConnection(db)) return;
     if (rows == null)
     {
         LogError("Membership queue read failed");
@@ -126,28 +219,59 @@ public void Rewards(Database db, DBResultSet rows, const char[] error, any data)
         if (id <= 0 || (amount != 2500 && amount != 10000 && amount != 1000 && amount != 2000 && amount != 4000))
             continue;
         FormatEx(key, sizeof(key), "kg:donation:%d", id);
-        int sent;
-        if (pending.GetValue(key, sent) && GetTime() - sent < 120)
+        int client = data ? Kogasa_FindClientBySteamId64(steam) : 0;
+        if (data && !DonationReady(client)) continue;
+
+        // Queue time, authenticated session serial and USD value (zero for invoices).
+        int info[3];
+        if (pending.GetArray(key, info, sizeof(info)) && GetTime() - info[0] < 120)
             continue;
         FormatEx(body, sizeof(body), "Thank you for supporting Kogasatopia! Redeem the attachment to collect %d Gems.", amount);
         if (ServerMail_SendCurrencySteamId("", "kogasa.tf", steam, "Kogasatopia supporter reward", body, amount, key))
-            pending.SetValue(key, GetTime());
+        {
+            info[0] = GetTime();
+            info[1] = data ? GetClientSerial(client) : 0;
+            info[2] = data ? amount / 100 : 0;
+            pending.SetArray(key, info, sizeof(info));
+        }
     }
 }
 
 public void ServerMail_OnMailSendResult(const char[] key, bool success, int mailId, bool newlyCreated)
 {
-    if (StrContains(key, "kg:donation:") != 0 || !pending.Remove(key) || !success || mailId <= 0 || store == null)
-        return;
+    int info[3];
+    if (!pending.GetArray(key, info, sizeof(info))) return;
+    pending.Remove(key);
+    if (!success || mailId <= 0 || store == null) return;
+
+    // If the donor left during the insert, retry the same idempotent mail
+    // when they return. Only the server winning the NULL -> mail_id update
+    // may broadcast, even after a retry of a previously committed insert.
+    if (info[2] && !DonationReady(GetClientFromSerial(info[1]))) return;
     int id = StringToInt(key[12]);
-    char sql[192];
-    FormatEx(sql, sizeof(sql), "UPDATE kg_rewards SET mail_id=%d WHERE id=%d AND mail_id IS NULL", mailId, id);
-    store.Query(Acknowledged, sql);
+    char sql[256];
+    FormatEx(sql, sizeof(sql), "UPDATE kg_rewards SET mail_id=%d WHERE id=%d AND mail_id IS NULL "
+        ... "AND EXISTS (SELECT 1 FROM kg_environment WHERE singleton=1 AND mode_name='live')", mailId, id);
+    DataPack context = new DataPack();
+    context.WriteCell(info[1]);
+    context.WriteCell(info[2]);
+    store.Query(Acknowledged, sql, context);
 }
 
-public void Acknowledged(Database db, DBResultSet rows, const char[] error, any data)
+public void Acknowledged(Database db, DBResultSet rows, const char[] error, DataPack context)
 {
-    if (error[0]) LogError("Supporter mail acknowledgment failed");
+    context.Reset();
+    int serial = context.ReadCell();
+    int dollars = context.ReadCell();
+    delete context;
+    if (error[0] || rows == null)
+    {
+        LogError("Supporter mail acknowledgment failed");
+        return;
+    }
+    if (!dollars || rows.AffectedRows != 1) return;
+    int client = GetClientFromSerial(serial);
+    if (client > 0 && IsClientInGame(client)) AnnounceDonation(client, dollars);
 }
 
 public Action Membership(int client, int args)
