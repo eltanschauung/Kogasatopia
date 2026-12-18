@@ -129,7 +129,7 @@ public Action Command_CvarHelp(int client, int args)
 {
     char lines[][] = {
         "respawn_time: float - Default respawn delay (seconds). Set to 30 to disable plugin handling.",
-        "instant_respawn: 0/1 - Force three-second respawns over all DGM policies; 0 restores configured behavior.",
+        "instant_respawn: 0/1 - Force four-second respawns over all DGM policies; 0 restores configured behavior.",
         "dgm_halve_respawn_waves: 0/1 - Halve map-authored native waves; unsupported maps retain legacy timers.",
         "dgm_lowpop_threshhold: int - Disable respawn times below this connected human count.",
         "sm_highpop_threshhold: int - Player count threshold to execute high-pop configs",
@@ -173,8 +173,8 @@ public Action Command_InstantRespawnToggle(int client, int args)
     bool enabled = !g_cvInstantRespawn.BoolValue;
     // Use the ConVar's change hook for all timer/native-wave reconciliation.
     g_cvInstantRespawn.BoolValue = enabled;
-    CPrintToChatAll("{gold}[Respawn]{default} Three-second respawns %s.", enabled ? "enabled" : "disabled; configured respawns restored");
-    PrintToServer("[Respawn] Three-second respawns %s.", enabled ? "enabled" : "disabled; configured respawns restored");
+    CPrintToChatAll("{gold}[Respawn]{default} Four-second respawns %s.", enabled ? "enabled" : "disabled; configured respawns restored");
+    PrintToServer("[Respawn] Four-second respawns %s.", enabled ? "enabled" : "disabled; configured respawns restored");
     LogAction(client, -1, "Toggled instant_respawn to %d.", enabled ? 1 : 0);
     return Plugin_Handled;
 }

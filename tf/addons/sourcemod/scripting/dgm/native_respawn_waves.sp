@@ -321,7 +321,7 @@ void DGM_ReplyNativeWaveState(int client)
 {
     if (g_cvInstantRespawn.BoolValue)
     {
-        ReplyToCommand(client, "[Respawn] Three-second respawn override is active; configured respawn policies are preserved.");
+        ReplyToCommand(client, "[Respawn] Four-second respawn override is active; configured respawn policies are preserved.");
         return;
     }
     if (!g_cvHalveRespawnWaves.BoolValue)

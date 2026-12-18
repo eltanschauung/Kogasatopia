@@ -3,7 +3,7 @@
 `instant_respawn` defaults to `0` and is bounded to `0`/`1`. At `1`, it
 overrides DGM's normal, reduced/native-wave, team-specific and override delays,
 including Heavy immunity and small-format exclusions. The session-owned timer
-respawns the player three seconds after death. The player resource publishes
+respawns the player four seconds after death. The player resource publishes
 that deadline to TF2's reinforcement label. During the countdown the plugin
 opens the stock spectator panel and suppresses the killer freeze camera.
 Spectators, disconnected/reused slots, changed teams and already-alive players

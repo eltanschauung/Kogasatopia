@@ -2,7 +2,7 @@
 // Clear ownership before calling engine natives: respawning fires hooks synchronously.
 int g_iRespawnScheduledTeam[MAXPLAYERS + 1];
 
-#define DGM_FIXED_RESPAWN_SECONDS 3.0
+#define DGM_FIXED_RESPAWN_SECONDS 4.0
 #define DGM_OBS_DEATHCAM 1
 float g_flFixedRespawnAt[MAXPLAYERS + 1];
 int g_iFixedPanelMode[MAXPLAYERS + 1];
