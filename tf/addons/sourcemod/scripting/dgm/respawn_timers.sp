@@ -22,7 +22,7 @@ void DGM_HookRespawnResource()
 // absolute deadline used by the timer after each update, only for our deaths.
 public void DGM_UpdateFixedRespawnHud(int resource)
 {
-    if (!g_cvInstantRespawn.BoolValue) return;
+    if (g_cvInstantRespawn.IntValue != 1) return;
     for (int client = 1; client <= MaxClients; client++)
     {
         if (g_flFixedRespawnAt[client] <= 0.0 || !IsClientInGame(client)
@@ -241,6 +241,12 @@ void DGM_ScheduleDeathRespawn(int client, float diedAt)
         if (GetClientTeam(client) <= view_as<int>(TFTeam_Spectator)
             || state == RoundState_TeamWin || state == RoundState_GameOver)
             return;
+        if (g_cvInstantRespawn.IntValue == 2)
+        {
+            // Leave the death callback before forcing a spawn, without taking over the HUD.
+            DGM_ScheduleRespawnTimer(client, 0.0);
+            return;
+        }
         float deadline = diedAt + DGM_FIXED_RESPAWN_SECONDS;
         DGM_HookRespawnResource();
         DGM_ScheduleRespawnTimer(client, deadline - GetGameTime());
@@ -335,7 +341,7 @@ void DGM_ReconcileDeadClients()
             && GetClientTeam(client) > view_as<int>(TFTeam_Spectator))
         {
             float death = GetEntPropFloat(client, Prop_Send, "m_flDeathTime");
-            if (g_cvInstantRespawn.BoolValue && (death <= 0.0 || death > GetGameTime()))
+            if (g_cvInstantRespawn.IntValue == 1 && (death <= 0.0 || death > GetGameTime()))
                 continue;
             DGM_ScheduleDeathRespawn(client, death);
         }

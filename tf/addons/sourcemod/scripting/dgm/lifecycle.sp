@@ -4,8 +4,10 @@ void DGM_OnPluginStart()
     // The respawn time
     g_cvRespawnTime = CreateConVar("respawn_time", "3.0", "Respawn time length", _, true, 0.0, true, 30.0);
     g_cvInstantRespawn = CreateConVar("instant_respawn", "0",
-        "Force four-second respawns, overriding DGM respawn policies, native waves and Heavy immunity. 0 restores configured behavior.",
-        _, true, 0.0, true, 1.0);
+        "Respawn override: 0 = configured policies, 1 = four seconds with HUD, 2 = instant.",
+        _, true, 0.0, true, 2.0);
+    // SourceMod can reuse the previous version's bounded ConVar on reload.
+    g_cvInstantRespawn.SetBounds(ConVarBound_Upper, true, 2.0);
     g_cvInstantRespawn.AddChangeHook(DGM_ConVarChangeInstantRespawn);
     g_flDgmConfiguredRespawnTime = g_cvRespawnTime.FloatValue;
     g_cvPopulationRespawns = CreateConVar("dgm_population_respawns", "1", "Allow playercount changes to adjust respawn times.", _, true, 0.0, true, 1.0);

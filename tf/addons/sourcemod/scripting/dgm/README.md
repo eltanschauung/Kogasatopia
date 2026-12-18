@@ -1,17 +1,18 @@
 # Respawn Modes
 
-`instant_respawn` defaults to `0` and is bounded to `0`/`1`. At `1`, it
+`instant_respawn` defaults to `0` and is bounded to `0`–`2`. At `1`, it
 overrides DGM's normal, reduced/native-wave, team-specific and override delays,
 including Heavy immunity and small-format exclusions. The session-owned timer
 respawns the player four seconds after death. The player resource publishes
 that deadline to TF2's reinforcement label. During the countdown the plugin
 opens the stock spectator panel and suppresses the killer freeze camera.
+At `2`, the original zero-delay timer runs after the death callback without a HUD countdown.
 Spectators, disconnected/reused slots, changed teams and already-alive players
 are still rejected. It does not change the configured respawn ConVars.
 Toggling back to `0` cancels fixed countdowns and restores the selected
 native-wave or legacy policy, including clients already waiting to respawn.
 
-`sm_instant_respawn`, `sm_instant_respawns` and `sm_instant` toggle this ConVar.
+`sm_instant_respawn`, `sm_instant_respawns` and `sm_instant` toggle between 0 and 1. From 2 they return to 0.
 All three allow server-console use and require the kick admin flag, matching
 `sm_respawn`. The instant-respawn vote executes `tf/cfg/toggle_respawns.cfg`,
 which now invokes `sm_instant_respawn` rather than changing the underlying policy.
