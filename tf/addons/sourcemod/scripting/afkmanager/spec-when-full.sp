@@ -283,7 +283,7 @@ public Action SpecQueue_DeferredRespawn(Handle timer, DataPack pack) {
     if (client > 0 && IsClientInGame(client) && !IsFakeClient(client)
         && SpecQueue_IsPluginEnabled() && g_iSpecQueueTeamGeneration[client] == generation
         && GetClientTeam(client) == team && SpecQueue_IsPlayingTeam(team)
-        && !IsPlayerAlive(client)) {
+        && !IsPlayerAlive(client) && GetEntProp(client, Prop_Send, "m_iDesiredPlayerClass") > 0) {
         // ForceRespawn resolves the desired class itself; the current class
         // can still be unset during a spectator-to-team transition.
         TF2_RespawnPlayer(client);
@@ -730,7 +730,7 @@ void SpecQueue_RunPlayerChangeChecks() {
         int userId = GetClientUserId(client);
         int operation = g_iBalanceOperationGeneration;
         SpecQueue_LogPopulationSnapshot("promotion_requested", client, -1, -1, GetClientUserId(client), "queue_head");
-        FirstJoin_Promote(client,
+        FakeClientCommand(client, "jointeam %s",
             g_iSpecQueuePendingTeams[client] == view_as<int>(TFTeam_Red) ? SQ_JOIN_TEAM_RED : SQ_JOIN_TEAM_BLU);
         client = GetClientOfUserId(userId);
         if (operation == g_iBalanceOperationGeneration) {

@@ -53,10 +53,9 @@ Returning spectators are restored by engine user ID and excluded from activity
 autoqueue until they explicitly join. The map transition uses team events
 because SourceMod disconnects clients before OnMapEnd.
 
-Normal jointeam and joinclass commands handle admission and spawning.
-The server picks the smaller available team including reservations, randomizes
-ties, and chooses uniformly among eligible Scout, Soldier, Demoman, Sniper and
-Medic classes. If none is eligible, the class menu remains available. An early
+The server picks the smaller available team including reservations and randomizes
+ties. Both immediate admission and queue promotion use jointeam and leave TF2's
+class selection panel open for the player. An early
 auto-queued player idle for 15 seconds at promotion stays in spectator.
 Loading the plugin mid-map does not reassign existing players.
 

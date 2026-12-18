@@ -136,8 +136,6 @@ public Action FirstJoin_Panel(UserMsg id, BfRead msg, const int[] clients, int c
     msg.ReadString(key, sizeof(key));
     if (!msg.ReadByte()) return Plugin_Continue;
     if (joining && (StrEqual(key, "team") || StrEqual(key, "mapinfo"))) return Plugin_Handled;
-    if (s_Selecting[client] && (StrEqual(key, "class_red") || StrEqual(key, "class_blue")))
-        return Plugin_Handled;
     if (!StrEqual(key, "info")) return Plugin_Continue;
     int fields = msg.ReadByte();
     for (int i = 0; i < fields; i++)
@@ -158,30 +156,6 @@ int FirstJoin_Team()
     if (SpecQueue_IsPluginOperational() && !SpecQueue_SelectPendingJoinTeam(team))
         return SpecQueue_SelectPendingJoinTeam(0);
     return team;
-}
-
-void FirstJoin_Class(int client)
-{
-    int team = GetClientTeam(client);
-    if (!SpecQueue_IsPlayingTeam(team)) return;
-    static const TFClassType pool[] = {
-        TFClass_Scout, TFClass_Soldier, TFClass_DemoMan, TFClass_Sniper, TFClass_Medic
-    };
-    TFClassType eligible[sizeof(pool)];
-    int count, limit;
-    for (int i = 0; i < sizeof(pool); i++)
-        if (!IsClientClassRestricted(client, team, view_as<int>(pool[i]), limit))
-            eligible[count++] = pool[i];
-
-    if (count)
-    {
-        char key[16];
-        TF2Classes_GetKey(eligible[GetRandomInt(0, count - 1)], key, sizeof(key));
-        FakeClientCommand(client, "joinclass %s", key);
-        if (GetEntProp(client, Prop_Send, "m_iDesiredPlayerClass") > 0) return;
-    }
-    // Never force a banned class or leave a player without controls.
-    ShowVGUIPanel(client, team == 2 ? "class_red" : "class_blue");
 }
 
 public Action FirstJoin_Admit(Handle timer, any serial)
@@ -227,11 +201,10 @@ public Action FirstJoin_Admit(Handle timer, any serial)
     FakeClientCommand(client, "jointeam %s", team == 2 ? "red" : (team == 3 ? "blue" : "auto"));
     s_Selecting[client] = false;
     if (GetClientFromSerial(serial) != client || !IsClientInGame(client)) return Plugin_Stop;
-    if (SpecQueue_IsPlayingTeam(GetClientTeam(client)))
-        FirstJoin_Class(client);
-    else if (GetClientTeam(client) == 0)
+    // TF2 opens its normal class menu when jointeam succeeds.
+    if (GetClientTeam(client) == 0)
         ShowVGUIPanel(client, "team");
-    else
+    else if (GetClientTeam(client) == 1)
         s_Queued[client] = g_SpecQueue.InQueue(client);
     return Plugin_Stop;
 }
@@ -249,17 +222,4 @@ bool FirstJoin_StaleQueueEntry(int client)
     s_Queued[client] = false;
     PrintHintText(client, "Your queue slot opened while idle. Choose a team to play.");
     return true;
-}
-
-void FirstJoin_Promote(int client, const char[] team)
-{
-    bool selectClass = s_Queued[client];
-    s_Selecting[client] = selectClass;
-    FakeClientCommand(client, "jointeam %s", team);
-    s_Selecting[client] = false;
-    if (selectClass && Client_IsHumanInGame(client) && SpecQueue_IsPlayingTeam(GetClientTeam(client)))
-    {
-        s_Queued[client] = false;
-        FirstJoin_Class(client);
-    }
 }
