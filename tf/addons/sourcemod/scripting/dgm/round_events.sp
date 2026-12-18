@@ -3,7 +3,7 @@ public void DGM_Event_RoundActive(Event event, const char[] name, bool dontBroad
     DGM_ResetObjectivePace();
     g_bGameRulesReady = true;
     g_bSetupTeamRatioForwardFired = false;
-    DGM_ClearAllRespawnTimers();
+    DGM_ClearAllRespawnTimers(true);
     g_iDgmRoundStartTimestamp = GetTime();
     g_iLastRoundDuration = 0;
     DGM_ResetCaptureIntervalStats(g_iDgmRoundStartTimestamp);
@@ -74,7 +74,7 @@ public void DGM_Event_RoundFullyActive(Event event, const char[] name, bool dont
 public void DGM_Event_RoundWin(Event event, const char[] name, bool dontBroadcast)
 {
     g_bGameRulesReady = true;
-    DGM_ClearAllRespawnTimers();
+    DGM_ClearAllRespawnTimers(true);
     int roundEndTimestamp = GetTime();
     g_iLastRoundDuration = DGM_CalculateRoundDurationSeconds(g_iDgmRoundStartTimestamp, roundEndTimestamp);
     DGM_LogCaptureIntervalStats(event.GetInt("team"), g_iLastRoundDuration);

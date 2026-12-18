@@ -18,7 +18,7 @@ void DGM_ApplySetupUberMultiplier()
     PrintToServer("[DGM] Setup ÜberCharge multiplier set to %.2f.", multiplier);
 }
 
-// Short DGM timers require TF2's native respawn waves to be disabled.
+// Only short legacy timers disable waves. Fixed respawns publish their own HUD deadline.
 void DGM_RefreshRespawnVisualState()
 {
     if (g_cvMpDisableRespawnTimes == null)
@@ -30,7 +30,7 @@ void DGM_RefreshRespawnVisualState()
         || (g_cvHalveRespawnWaves != null && g_cvHalveRespawnWaves.BoolValue
             && DGM_AreRespawnTimesForcedOn());
     SetConVarBool(g_cvMpDisableRespawnTimes,
-        g_cvInstantRespawn.BoolValue || (!nativeRespawns && g_cvRespawnTime.FloatValue < 5.0));
+        !g_cvInstantRespawn.BoolValue && !nativeRespawns && g_cvRespawnTime.FloatValue < 5.0);
 }
 
 bool DGM_AreRespawnTimesForcedOn()

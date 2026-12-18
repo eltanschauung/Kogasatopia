@@ -2,6 +2,69 @@
 // Clear ownership before calling engine natives: respawning fires hooks synchronously.
 int g_iRespawnScheduledTeam[MAXPLAYERS + 1];
 
+#define DGM_FIXED_RESPAWN_SECONDS 3.0
+#define DGM_OBS_DEATHCAM 1
+float g_flFixedRespawnAt[MAXPLAYERS + 1];
+int g_iFixedPanelMode[MAXPLAYERS + 1];
+int g_iFixedTargetRef[MAXPLAYERS + 1];
+int g_iFixedResourceRef = INVALID_ENT_REFERENCE;
+
+void DGM_HookRespawnResource()
+{
+    int resource = GetPlayerResourceEntity();
+    if (resource <= 0 || EntRefToEntIndex(g_iFixedResourceRef) == resource)
+        return;
+    if (SDKHookEx(resource, SDKHook_ThinkPost, DGM_UpdateFixedRespawnHud))
+        g_iFixedResourceRef = EntIndexToEntRef(resource);
+}
+
+// CTFPlayerResource replaces the entire array every 0.1 s. Publish the same
+// absolute deadline used by the timer after each update, only for our deaths.
+public void DGM_UpdateFixedRespawnHud(int resource)
+{
+    if (!g_cvInstantRespawn.BoolValue) return;
+    for (int client = 1; client <= MaxClients; client++)
+    {
+        if (g_flFixedRespawnAt[client] <= 0.0 || !IsClientInGame(client)
+            || IsPlayerAlive(client) || GetClientTeam(client) != g_iRespawnScheduledTeam[client])
+            continue;
+
+        SetEntPropFloat(resource, Prop_Send, "m_flNextRespawnTime", g_flFixedRespawnAt[client], client);
+        int mode = GetEntProp(client, Prop_Send, "m_iObserverMode");
+        if (mode > DGM_OBS_DEATHCAM || g_iFixedPanelMode[client] == mode)
+            continue;
+
+        // TF2 hides specgui on entering deathcam. A killer target would also
+        // start freezecam at 2 s, suppressing the reinforcements label.
+        int target = GetEntPropEnt(client, Prop_Send, "m_hObserverTarget");
+        if (target > 0 && target != client)
+        {
+            g_iFixedTargetRef[client] = EntIndexToEntRef(target);
+            SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", -1);
+        }
+        ShowVGUIPanel(client, "specgui");
+        g_iFixedPanelMode[client] = mode;
+    }
+}
+
+void DGM_ClearFixedRespawn(int client, bool restoreTarget = true)
+{
+    if (g_flFixedRespawnAt[client] <= 0.0) return;
+    g_flFixedRespawnAt[client] = 0.0;
+    if (g_iFixedPanelMode[client] < 0) return;
+    g_iFixedPanelMode[client] = -1;
+    int target = EntRefToEntIndex(g_iFixedTargetRef[client]);
+    g_iFixedTargetRef[client] = INVALID_ENT_REFERENCE;
+    if (!IsClientInGame(client) || IsClientInKickQueue(client)
+        || GetEntProp(client, Prop_Send, "m_iObserverMode") > DGM_OBS_DEATHCAM)
+        return;
+
+    ShowVGUIPanel(client, "specgui", null, false);
+    if (restoreTarget && target > 0 && !IsPlayerAlive(client) && GetClientTeam(client) == g_iRespawnScheduledTeam[client]
+        && GetEntPropEnt(client, Prop_Send, "m_hObserverTarget") == -1)
+        SetEntPropEnt(client, Prop_Send, "m_hObserverTarget", target);
+}
+
 bool DGM_HasInstantRespawnImmunity(int client)
 {
     return !g_cvInstantRespawn.BoolValue && g_cvHeavyInstantRespawnImmunity.BoolValue
@@ -83,6 +146,7 @@ void DGM_ResetRespawnReminderTimerHandles()
 
 int DGM_RespawnDeadClients()
 {
+    if (g_cvInstantRespawn.BoolValue) return 0;
     int respawned = 0;
     for (int client = 1; client <= MaxClients; client++)
     {
@@ -107,17 +171,20 @@ void DGM_ClearRespawnTimer(int client)
         return;
     }
 
+    DGM_ClearFixedRespawn(client);
     Handle timer = g_hRespawnTimers[client];
     g_hRespawnTimers[client] = null;
     g_iRespawnScheduledTeam[client] = 0;
     delete timer;
 }
 
-void DGM_ClearAllRespawnTimers()
+// Policy changes below the fixed override must not cancel its countdowns.
+void DGM_ClearAllRespawnTimers(bool includeFixed = false)
 {
     for (int client = 1; client <= MaxClients; client++)
     {
-        DGM_ClearRespawnTimer(client);
+        if (includeFixed || g_flFixedRespawnAt[client] <= 0.0)
+            DGM_ClearRespawnTimer(client);
     }
 }
 
@@ -125,6 +192,9 @@ void DGM_ResetRespawnTimerHandles()
 {
     for (int client = 1; client <= MaxClients; client++)
     {
+        g_flFixedRespawnAt[client] = 0.0;
+        g_iFixedPanelMode[client] = -1;
+        g_iFixedTargetRef[client] = INVALID_ENT_REFERENCE;
         g_hRespawnTimers[client] = null;
         g_iRespawnScheduledTeam[client] = 0;
     }
@@ -151,11 +221,13 @@ void DGM_ScheduleRespawnTimer(int client, float delay)
 
 public void DGM_Event_PlayerDeath(Event event, const char[] name, bool dontBroadcast)
 {
+    if (g_cvInstantRespawn.BoolValue && (event.GetInt("death_flags") & TF_DEATHFLAG_DEADRINGER)) return;
     int client = GetClientOfUserId(event.GetInt("userid"));
-    DGM_ScheduleDeathRespawn(client);
+    // The engine has not yet updated m_flDeathTime in this pre-hook.
+    DGM_ScheduleDeathRespawn(client, GetGameTime());
 }
 
-void DGM_ScheduleDeathRespawn(int client)
+void DGM_ScheduleDeathRespawn(int client, float diedAt)
 {
     if (!Client_IsInGame(client))
     {
@@ -165,9 +237,14 @@ void DGM_ScheduleDeathRespawn(int client)
 
     if (g_cvInstantRespawn.BoolValue)
     {
-        // Never respawn inside the engine's death callback. Reuse the legacy
-        // zero-delay path, including serial, team and already-alive guards.
-        DGM_ScheduleRespawnTimer(client, 0.0);
+        RoundState state = GameRules_GetRoundState();
+        if (GetClientTeam(client) <= view_as<int>(TFTeam_Spectator)
+            || state == RoundState_TeamWin || state == RoundState_GameOver)
+            return;
+        float deadline = diedAt + DGM_FIXED_RESPAWN_SECONDS;
+        DGM_HookRespawnResource();
+        DGM_ScheduleRespawnTimer(client, deadline - GetGameTime());
+        g_flFixedRespawnAt[client] = deadline;
         return;
     }
 
@@ -221,6 +298,7 @@ public Action Timer_RespawnClient(Handle timer, int serial)
     }
 
     int expectedTeam = g_iRespawnScheduledTeam[client];
+    DGM_ClearFixedRespawn(client, false);
     g_hRespawnTimers[client] = null;
     g_iRespawnScheduledTeam[client] = 0;
 
@@ -244,13 +322,21 @@ public Action Timer_RespawnClient(Handle timer, int serial)
 public void DGM_ConVarChangeInstantRespawn(ConVar convar, const char[] oldValue, const char[] newValue)
 {
     if (StrEqual(oldValue, newValue)) return;
-    DGM_ClearAllRespawnTimers();
+    DGM_ClearAllRespawnTimers(true);
     DGM_NativeWavesSync();
     DGM_RefreshRespawnVisualState();
-    // Reconcile already-dead clients too. Turning off cancels pending instant
-    // timers and either restores native waves or re-arms the legacy delay.
+    DGM_ReconcileDeadClients();
+}
+
+void DGM_ReconcileDeadClients()
+{
     for (int client = 1; client <= MaxClients; client++)
         if (Client_IsInGame(client) && !IsPlayerAlive(client)
             && GetClientTeam(client) > view_as<int>(TFTeam_Spectator))
-            DGM_ScheduleDeathRespawn(client);
+        {
+            float death = GetEntPropFloat(client, Prop_Send, "m_flDeathTime");
+            if (g_cvInstantRespawn.BoolValue && (death <= 0.0 || death > GetGameTime()))
+                continue;
+            DGM_ScheduleDeathRespawn(client, death);
+        }
 }

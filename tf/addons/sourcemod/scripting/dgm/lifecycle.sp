@@ -4,7 +4,7 @@ void DGM_OnPluginStart()
     // The respawn time
     g_cvRespawnTime = CreateConVar("respawn_time", "3.0", "Respawn time length", _, true, 0.0, true, 30.0);
     g_cvInstantRespawn = CreateConVar("instant_respawn", "0",
-        "Force instant respawns, overriding DGM respawn policies, native waves and Heavy immunity. 0 restores configured behavior.",
+        "Force three-second respawns, overriding DGM respawn policies, native waves and Heavy immunity. 0 restores configured behavior.",
         _, true, 0.0, true, 1.0);
     g_cvInstantRespawn.AddChangeHook(DGM_ConVarChangeInstantRespawn);
     g_flDgmConfiguredRespawnTime = g_cvRespawnTime.FloatValue;
@@ -85,9 +85,9 @@ void DGM_OnPluginStart()
     HookEvent("player_changeclass", DGM_Event_PlayerChangeClass, EventHookMode_Post);
 
 	RegAdminCmd("sm_respawn", Command_RespawnToggle, ADMFLAG_KICK, "Toggles respawn times");
-	RegAdminCmd("sm_instant_respawn", Command_InstantRespawnToggle, ADMFLAG_KICK, "Toggle forced instant respawns.");
-	RegAdminCmd("sm_instant_respawns", Command_InstantRespawnToggle, ADMFLAG_KICK, "Toggle forced instant respawns.");
-	RegAdminCmd("sm_instant", Command_InstantRespawnToggle, ADMFLAG_KICK, "Toggle forced instant respawns.");
+	RegAdminCmd("sm_instant_respawn", Command_InstantRespawnToggle, ADMFLAG_KICK, "Toggle three-second respawns.");
+	RegAdminCmd("sm_instant_respawns", Command_InstantRespawnToggle, ADMFLAG_KICK, "Toggle three-second respawns.");
+	RegAdminCmd("sm_instant", Command_InstantRespawnToggle, ADMFLAG_KICK, "Toggle three-second respawns.");
 	RegAdminCmd("sm_noset", Command_ResetSetup, ADMFLAG_KICK, "Set round setup time to 10 seconds");
 	RegAdminCmd("sm_extend", Command_ExtendTimer, ADMFLAG_KICK, "sm_extend <seconds> - Set round timer time");
 	RegAdminCmd("sm_settime", Command_ExtendTimer, ADMFLAG_KICK, "sm_settime [seconds] - Show or set round timer time");
@@ -118,7 +118,7 @@ void DGM_OnPluginEnd()
         );
         delete g_hConstructionMultiplierDetour;
     }
-    DGM_ClearAllRespawnTimers();
+    DGM_ClearAllRespawnTimers(true);
     DGM_ClearAllRespawnReminderTimers();
 
     if (g_cvMpDisableRespawnTimes != null)
@@ -172,7 +172,7 @@ void DGM_OnMapEnd()
     g_hNoEngineerSetupReductionTimer = INVALID_HANDLE;
     DGM_ClearSetupStartTimer();
     g_hSetupStateTimer = INVALID_HANDLE;
-    DGM_ClearAllRespawnTimers();
+    DGM_ClearAllRespawnTimers(true);
     DGM_ResetRespawnReminderTimerHandles();
 }
 
@@ -230,6 +230,8 @@ void DGM_OnConfigsExecuted()
 {
     g_bGameRulesReady = true;
     DetectGameMode();
+    if (g_cvInstantRespawn.BoolValue)
+        DGM_ReconcileDeadClients();
     g_InternalOverride = DGM_AreRespawnTimesForcedOn();
     g_bRoundStartedOnce = false;
     g_iDgmRoundStartTimestamp = 0;
@@ -266,7 +268,7 @@ public void DGM_Event_PointCaptured(Event event, const char[] name, bool dontBro
             DGM_SetRespawnTimesEnabled(true);
 		}
 		// Asymmetrical: respawn all dead RED players
-		if (GetConVarBool(g_cvAsymCapRespawn) && !g_bSymmetrical)
+		if (GetConVarBool(g_cvAsymCapRespawn) && !g_cvInstantRespawn.BoolValue)
 		{
 			for (int i = 1; i <= MaxClients; i++)
 				if (IsClientInGame(i) && GetClientTeam(i) == 2 && !IsPlayerAlive(i))
