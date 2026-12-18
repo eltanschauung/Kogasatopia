@@ -527,7 +527,7 @@ static bool IsClassLimitImmune(int client)
     return g_hImmunity.BoolValue && IsImmune(client);
 }
 
-static bool IsClientClassRestricted(int client, int team, int classId, int &limitOut)
+bool IsClientClassRestricted(int client, int team, int classId, int &limitOut)
 {
     limitOut = -1;
     if (!g_hEnabled.BoolValue || client <= 0 || client > MaxClients

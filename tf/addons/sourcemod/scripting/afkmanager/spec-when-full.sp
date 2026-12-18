@@ -668,6 +668,7 @@ void SpecQueue_CheckActivity(float now) {
             continue;
         }
 
+        if (FirstJoin_KeepSpectating(client)) continue;
         float activityTime = AFK_GetLastActivityTime(client);
         if (activityTime <= g_flSpecQueueActivityBaseline[client]) {
             continue;
@@ -708,6 +709,7 @@ void SpecQueue_RunPlayerChangeChecks() {
         if (!SpecQueue_IsQueuedSpectator(client)) {
             continue;
         }
+        if (FirstJoin_StaleQueueEntry(client)) continue;
         SpecQueue_LogPopulationSnapshot("queue_removed", client, -1, -1, GetClientUserId(client), "promotion");
 #if defined DEBUG
         int clientUserId = GetClientUserId(client);
@@ -728,7 +730,7 @@ void SpecQueue_RunPlayerChangeChecks() {
         int userId = GetClientUserId(client);
         int operation = g_iBalanceOperationGeneration;
         SpecQueue_LogPopulationSnapshot("promotion_requested", client, -1, -1, GetClientUserId(client), "queue_head");
-        FakeClientCommand(client, "jointeam %s",
+        FirstJoin_Promote(client,
             g_iSpecQueuePendingTeams[client] == view_as<int>(TFTeam_Red) ? SQ_JOIN_TEAM_RED : SQ_JOIN_TEAM_BLU);
         client = GetClientOfUserId(userId);
         if (operation == g_iBalanceOperationGeneration) {
@@ -769,6 +771,7 @@ bool SpecQueue_RemoveClientFromWaitQueue(int client, const char[] reason) {
     if (client <= 0 || !g_SpecQueue.RemoveFromQueue(client)) {
         return false;
     }
+    FirstJoin_CancelQueue(client);
     SpecQueue_LogPopulationSnapshot("queue_removed", client, -1, -1, GetClientUserId(client), reason);
     return true;
 }

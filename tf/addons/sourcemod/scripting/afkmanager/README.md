@@ -44,6 +44,22 @@ timeout when the AFK action moves players to spectator. Eligibility uses the
 AdminsDB cached client-level API each pass, so changes apply without reconnecting.
 Without that API, the normal timeout applies. Spectator/kick timeouts are unchanged.
 
+## Initial placement
+
+OnClientPutInServer latches the 30-second map-start window. Inside it, a new
+gameplay button press or sustained mouse movement is required before admission.
+Time alone never releases those clients. Later arrivals join without that check.
+Returning spectators are restored by engine user ID and excluded from activity
+autoqueue until they explicitly join. The map transition uses team events
+because SourceMod disconnects clients before OnMapEnd.
+
+Normal jointeam and joinclass commands handle admission and spawning.
+The server picks the smaller available team including reservations, randomizes
+ties, and chooses uniformly among eligible Scout, Soldier, Demoman, Sniper and
+Medic classes. If none is eligible, the class menu remains available. An early
+auto-queued player idle for 15 seconds at promotion stays in spectator.
+Loading the plugin mid-map does not reassign existing players.
+
 ## Compatibility
 
 Keep the existing convars and configuration files:

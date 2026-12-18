@@ -33,6 +33,7 @@ bool g_bAFKMapActive;
 bool g_bAFKInitialized;
 
 #include "spec-when-full.sp"
+#include "first_join.sp"
 
 void AFK_RegisterPluginApi() {
     MarkNativeAsOptional("AdminsDB_GetClientWhitelistLevel");
@@ -74,12 +75,14 @@ void AFK_OnPluginStart() {
 
     AFK_ResetAllClients();
     SpecQueue_Init();
+    FirstJoin_Init();
     g_bAFKInitialized = true;
     AutoExecConfig(true, "afkmanager", "sourcemod");
 }
 
 void AFK_OnMapStart() {
     g_bAFKMapActive = true;
+    FirstJoin_MapStart();
     AFK_ResetAllClients();
     SpecQueue_OnMapStart();
     AFK_StartMaintenance();
@@ -89,6 +92,7 @@ void AFK_OnMapEnd() {
     g_bAFKMapActive = false;
     AFK_StopMaintenance();
     SpecQueue_OnMapEnd();
+    FirstJoin_MapEnd();
 }
 
 void AFK_OnConfigsExecuted() {
@@ -98,15 +102,18 @@ void AFK_OnConfigsExecuted() {
 void AFK_OnClientConnected(int client) {
     AFK_ResetClient(client);
     SpecQueue_OnClientConnected(client);
+    FirstJoin_Reset(client);
 }
 
 void AFK_OnClientPutInServer(int client) {
     AFK_ResetIdle(client, GetEngineTime());
     SpecQueue_OnClientPutInServer(client);
+    FirstJoin_Start(client);
 }
 
 void AFK_OnClientDisconnect(int client) {
     SpecQueue_OnClientDisconnect(client);
+    FirstJoin_Reset(client);
     AFK_ResetClient(client);
 }
 
@@ -140,6 +147,7 @@ void AFK_OnPluginEnd() {
 }
 
 void AFK_OnPlayerInput(int client, int buttons, int impulse, int weapon, const int mouse[2]) {
+    FirstJoin_Input(client, buttons, mouse);
     if ((buttons & AFK_ACTION_BUTTONS) != 0 || impulse != 0 || weapon != 0
         || mouse[0] != 0 || mouse[1] != 0) {
         AFK_RecordActivity(client);
@@ -161,6 +169,7 @@ void AFK_OnPlayerTeamEvent(Event event) {
     }
     int team = event.GetInt("team");
     TeamBalance_OnClientTeamChanged(client, team);
+    FirstJoin_TrackTeam(client, team);
     AFK_ResetIdle(client, GetEngineTime());
     if (SpecQueue_IsPlayingTeam(team)) {
         g_AFKClients[client].movedToSpec = false;
