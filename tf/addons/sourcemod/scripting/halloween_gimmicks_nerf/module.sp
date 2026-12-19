@@ -18,6 +18,8 @@ ConVar g_cvHalloweenBetterPumpkins;
 ConVar g_cvHalloweenNoPumpkins;
 ConVar g_cvHalloweenStatus;
 bool g_HalloweenSpellCleanupQueued;
+static bool g_HalloweenPlayerDamageEnabled;
+static int g_HalloweenCleanupTick[HALLOWEEN_CLEANUP_COUNT];
 
 void HalloweenGimmicksNerf_OnPluginStart()
 {
@@ -34,14 +36,13 @@ void HalloweenGimmicksNerf_OnPluginStart()
     HalloweenGimmicksNerf_CheckHalloweenStatus();
     HalloweenGimmicksNerf_QueueSpellPickupCleanup();
 
-    // Reloads must also cover clients and bosses already in the current map.
-    for (int client = 1; client <= MaxClients; client++)
-    {
-        if (IsClientInGame(client))
-            HalloweenGimmicksNerf_OnClientPutInServer(client);
-    }
+    // Only pumpkin damage can change player damage. Boss hooks are independent.
+    g_cvHalloweenStatus.AddChangeHook(HalloweenGimmicksNerf_OnDamageSettingChanged);
+    g_cvHalloweenBetterPumpkins.AddChangeHook(HalloweenGimmicksNerf_OnDamageSettingChanged);
+    HalloweenGimmicksNerf_RefreshPlayerDamage();
 
-    for (int entity = MaxClients + 1; entity < GetMaxEntities(); entity++)
+    int limit = GetMaxEntities();
+    for (int entity = MaxClients + 1; entity < limit; entity++)
     {
         if (HalloweenGimmicksNerf_IsHalloweenBoss(entity))
             SDKHook(entity, SDKHook_OnTakeDamage, HalloweenGimmicksNerf_OnTakeDamage);
@@ -50,14 +51,37 @@ void HalloweenGimmicksNerf_OnPluginStart()
 
 void HalloweenGimmicksNerf_OnMapStart()
 {
+    for (int i = 0; i < HALLOWEEN_CLEANUP_COUNT; i++)
+        g_HalloweenCleanupTick[i] = 0;
     g_HalloweenSpellCleanupQueued = false;
     HalloweenGimmicksNerf_CheckHalloweenStatus();
     HalloweenGimmicksNerf_QueueSpellPickupCleanup();
 }
 
+static void HalloweenGimmicksNerf_RefreshPlayerDamage()
+{
+    bool enabled = g_cvHalloweenStatus.BoolValue && g_cvHalloweenBetterPumpkins.BoolValue;
+    if (enabled == g_HalloweenPlayerDamageEnabled) return;
+    g_HalloweenPlayerDamageEnabled = enabled;
+    for (int client = 1; client <= MaxClients; client++)
+    {
+        if (!IsClientInGame(client)) continue;
+        if (enabled)
+            SDKHook(client, SDKHook_OnTakeDamage, HalloweenGimmicksNerf_OnTakeDamage);
+        else
+            SDKUnhook(client, SDKHook_OnTakeDamage, HalloweenGimmicksNerf_OnTakeDamage);
+    }
+}
+
+public void HalloweenGimmicksNerf_OnDamageSettingChanged(ConVar convar, const char[] oldValue, const char[] newValue)
+{
+    HalloweenGimmicksNerf_RefreshPlayerDamage();
+}
+
 void HalloweenGimmicksNerf_OnClientPutInServer(int client)
 {
-    SDKHook(client, SDKHook_OnTakeDamage, HalloweenGimmicksNerf_OnTakeDamage);
+    if (g_HalloweenPlayerDamageEnabled)
+        SDKHook(client, SDKHook_OnTakeDamage, HalloweenGimmicksNerf_OnTakeDamage);
 }
 
 void HalloweenGimmicksNerf_OnConfigsExecuted()
@@ -66,50 +90,58 @@ void HalloweenGimmicksNerf_OnConfigsExecuted()
     HalloweenGimmicksNerf_QueueSpellPickupCleanup();
 }
 
-// Entity creation checks
+// One timer sweeps the whole class. Keep distinct deadlines across ticks,
+// but avoid scheduling an identical sweep for each entity of the same class.
+static void HalloweenGimmicksNerf_ScheduleCleanup(int cleanupType)
+{
+    int tick = GetGameTickCount() + 1;
+    if (g_HalloweenCleanupTick[cleanupType] == tick) return;
+    if (CreateTimer(0.1, HalloweenGimmicksNerf_Timer_RemoveHalloweenEntities, cleanupType, TIMER_FLAG_NO_MAPCHANGE) != null)
+        g_HalloweenCleanupTick[cleanupType] = tick;
+}
 
 void HalloweenGimmicksNerf_OnEntityCreated(int entity, const char[] classname)
 {
-    if (g_cvHalloweenDisableSpells == null || !IsValidEntity(entity)) return;
+    if (g_cvHalloweenDisableSpells == null) return;
+
+    // SDKHooks already supplies the classname, including during map creation.
+    if (classname[0] != 't' && classname[0] != 'T')
+    {
+        if (HalloweenGimmicksNerf_IsBossClass(classname) && IsValidEntity(entity))
+            SDKHook(entity, SDKHook_OnTakeDamage, HalloweenGimmicksNerf_OnTakeDamage);
+        return;
+    }
 
     // Spell drops can exist on ordinary maps without Halloween marker entities.
     if (StrEqual(classname, "tf_spell_pickup", false))
     {
+        if (!IsValidEntity(entity)) return;
         SDKHook(entity, SDKHook_StartTouch, HalloweenGimmicksNerf_SpellPickup_BlockTouch);
         SDKHook(entity, SDKHook_Touch, HalloweenGimmicksNerf_SpellPickup_BlockTouch);
         SDKHook(entity, SDKHook_SpawnPost, HalloweenGimmicksNerf_SpellPickup_OnSpawnPost);
         return;
     }
 
-    if (HalloweenGimmicksNerf_IsHalloweenBoss(entity))
-    {
-        SDKHook(entity, SDKHook_OnTakeDamage, HalloweenGimmicksNerf_OnTakeDamage);
-    }
-
     if (!g_cvHalloweenStatus.BoolValue) return;
-
     int cleanupType = -1;
-    if (g_cvHalloweenDisableStuns.BoolValue && StrEqual(classname, g_HalloweenCleanupClassnames[HALLOWEEN_CLEANUP_STUNS], false))
+    if (StrEqual(classname, g_HalloweenCleanupClassnames[HALLOWEEN_CLEANUP_STUNS], false) && g_cvHalloweenDisableStuns.BoolValue)
     {
         cleanupType = HALLOWEEN_CLEANUP_STUNS;
     }
-    else if (g_cvHalloweenNoPumpkins.BoolValue && StrEqual(classname, g_HalloweenCleanupClassnames[HALLOWEEN_CLEANUP_PUMPKINS], false))
+    else if (StrEqual(classname, g_HalloweenCleanupClassnames[HALLOWEEN_CLEANUP_PUMPKINS], false) && g_cvHalloweenNoPumpkins.BoolValue)
     {
         cleanupType = HALLOWEEN_CLEANUP_PUMPKINS;
     }
 
-    if (cleanupType != -1)
+    if (cleanupType != -1 && IsValidEntity(entity))
     {
-        CreateTimer(0.1, HalloweenGimmicksNerf_Timer_RemoveHalloweenEntities, cleanupType, TIMER_FLAG_NO_MAPCHANGE);
+        HalloweenGimmicksNerf_ScheduleCleanup(cleanupType);
     }
 }
 
 public Action HalloweenGimmicksNerf_OnTakeDamage(int entity, int &attacker, int &inflictor, float &damage, int &damagetype, int &weapon, float damageForce[3], float damagePosition[3], int damagecustom)
 {
-    if (!IsValidEntity(inflictor) || !IsValidEntity(attacker))
-        return Plugin_Continue;
-
-    if (!g_cvHalloweenStatus.BoolValue)
+    if (!g_cvHalloweenStatus.BoolValue || !IsValidEntity(inflictor) || !IsValidEntity(attacker))
         return Plugin_Continue;
 
     char classname[64];
@@ -130,7 +162,7 @@ public Action HalloweenGimmicksNerf_OnTakeDamage(int entity, int &attacker, int 
     }
 
     // Handle boss damage scaling
-    if (g_cvHalloweenNerfBosses.BoolValue && IsValidEntity(entity) && HalloweenGimmicksNerf_IsHalloweenBoss(entity))
+    if (entity > MaxClients && g_cvHalloweenNerfBosses.BoolValue && HalloweenGimmicksNerf_IsHalloweenBoss(entity))
     {
         damage *= g_cvHalloweenBossNerfScale.FloatValue;
         return Plugin_Changed;
@@ -156,12 +188,12 @@ void HalloweenGimmicksNerf_OnRoundActive()
     {
         if (g_cvHalloweenDisableStuns.BoolValue)
         {
-            CreateTimer(0.1, HalloweenGimmicksNerf_Timer_RemoveHalloweenEntities, HALLOWEEN_CLEANUP_STUNS, TIMER_FLAG_NO_MAPCHANGE);
+            HalloweenGimmicksNerf_ScheduleCleanup(HALLOWEEN_CLEANUP_STUNS);
         }
 
         if (g_cvHalloweenNoPumpkins.BoolValue)
         {
-            CreateTimer(0.1, HalloweenGimmicksNerf_Timer_RemoveHalloweenEntities, HALLOWEEN_CLEANUP_PUMPKINS, TIMER_FLAG_NO_MAPCHANGE);
+            HalloweenGimmicksNerf_ScheduleCleanup(HALLOWEEN_CLEANUP_PUMPKINS);
         }
     }
 }
@@ -227,9 +259,8 @@ public void HalloweenGimmicksNerf_CheckHalloweenStatus()
 
 void HalloweenGimmicksNerf_OnConditionAdded(int client, TFCond condition)
 {
-    if (g_cvHalloweenMiniCrump.BoolValue
-        && g_cvHalloweenStatus.BoolValue
-        && condition == TFCond_HalloweenCritCandy)
+    if (condition == TFCond_HalloweenCritCandy
+        && g_cvHalloweenMiniCrump.BoolValue && g_cvHalloweenStatus.BoolValue)
     {
         TF2_RemoveCondition(client, TFCond_HalloweenCritCandy);
         TF2_AddCondition(client, TFCond_CritCola, 4.0);
@@ -260,6 +291,11 @@ bool HalloweenGimmicksNerf_IsHalloweenBoss(int entity)
     char classname[64];
     GetEntityClassname(entity, classname, sizeof(classname));
 
+    return HalloweenGimmicksNerf_IsBossClass(classname);
+}
+
+static bool HalloweenGimmicksNerf_IsBossClass(const char[] classname)
+{
     return (StrEqual(classname, "eyeball_boss")
          || StrEqual(classname, "headless_hatman")
          || StrEqual(classname, "merasmus"));
