@@ -14,6 +14,7 @@ void LoadSaySoundConfig()
     gRoundStartSirenReplacements.Clear();
     gRoundStartSirenGroups.Clear();
     gReadyRoundStartSirenReplacements.Clear();
+    ResetAnnouncementSamples();
     gReadyRoundStartSirenGroups.Clear();
     gRoundWinReplacements.Clear();
     gRoundWinGroups.Clear();
@@ -576,6 +577,7 @@ void PrecacheConfiguredSounds()
         gReadyRoundStartSirenGroups,
         "Round-start siren"
     );
+    ResetAnnouncementSamples();
     PrecacheReplacementSounds(
         gRoundWinReplacements,
         gRoundWinGroups,

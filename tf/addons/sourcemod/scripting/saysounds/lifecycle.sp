@@ -177,6 +177,7 @@ public void OnPluginEnd()
     gRoundStartSirenReplacements = null;
     delete gRoundStartSirenGroups;
     gRoundStartSirenGroups = null;
+    ResetAnnouncementSamples();
     delete gReadyRoundStartSirenReplacements;
     gReadyRoundStartSirenReplacements = null;
     delete gReadyRoundStartSirenGroups;

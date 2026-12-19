@@ -280,6 +280,37 @@ public Action Event_BroadcastAudio(Event event, const char[] name, bool dontBroa
     return sentToClient ? Plugin_Handled : Plugin_Continue;
 }
 
+// Cache only path classification. Never retain recipients, song selections,
+// countdown timer state or volume across emissions.
+enum struct AnnouncementSample
+{
+    bool stockSiren;
+    int sirenIndex;
+    bool controlPoint;
+    bool countdown;
+}
+
+static StringMap announcementSamples;
+
+void ResetAnnouncementSamples()
+{
+    delete announcementSamples;
+}
+
+static void ClassifyAnnouncementSample(const char[] sample, AnnouncementSample info)
+{
+    if (announcementSamples == null) announcementSamples = new StringMap();
+    if (announcementSamples.GetArray(sample, info, sizeof(info))) return;
+
+    IdentifyRoundStartSirenSample(sample, info.stockSiren, info.sirenIndex);
+    info.controlPoint = IsStockControlPointAnnouncerSample(sample);
+    info.countdown = !info.controlPoint && GetStockCountdownSoundIndex(sample) != -1;
+
+    // Bound memory even on maps with many unique or generated sound paths.
+    if (announcementSamples.Size < 2048)
+        announcementSamples.SetArray(sample, info, sizeof(info));
+}
+
 static bool IdentifyRoundStartSirenSample(
     const char[] sample,
     bool &isStock,
@@ -375,9 +406,9 @@ public Action AnnouncementReplacement_NormalSoundHook(
     char soundEntry[PLATFORM_MAX_PATH],
     int &seed)
 {
-    bool sirenIsStock;
-    int sirenReplacementIndex;
-    if (IdentifyRoundStartSirenSample(sample, sirenIsStock, sirenReplacementIndex))
+    AnnouncementSample info;
+    ClassifyAnnouncementSample(sample, info);
+    if (info.stockSiren || info.sirenIndex >= 0)
     {
         char currentMap[PLATFORM_MAX_PATH];
         GetCurrentMap(currentMap, sizeof(currentMap));
@@ -385,8 +416,8 @@ public Action AnnouncementReplacement_NormalSoundHook(
             "[SaySounds:SirenTrace] Normal emission: map %s, sample %s, stock %d, configured index %d, entity %d, channel %d, recipients %d, level %d, flags %d, volume %.3f, pitch %d, sound entry %s, intentional %d, serial %d, assigned index %d, target client %d.",
             currentMap,
             sample,
-            sirenIsStock,
-            sirenReplacementIndex,
+            info.stockSiren,
+            info.sirenIndex,
             entity,
             channel,
             numClients,
@@ -411,13 +442,13 @@ public Action AnnouncementReplacement_NormalSoundHook(
 
     ArrayList replacements;
     ArrayList groups;
-    if (IsStockControlPointAnnouncerSample(sample)
+    if (info.controlPoint
         && gReadyAnnouncerMiscReplacements.Length > 0)
     {
         replacements = gReadyAnnouncerMiscReplacements;
         groups = gReadyAnnouncerMiscGroups;
     }
-    else if (GetStockCountdownSoundIndex(sample) != -1
+    else if (info.countdown
         && gReadyCountdownReplacements.Length > 0)
     {
         replacements = gReadyCountdownReplacements;
