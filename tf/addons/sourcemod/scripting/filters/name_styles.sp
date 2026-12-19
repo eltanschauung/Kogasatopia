@@ -236,6 +236,7 @@ bool IsValidNamePattern(const char[] pattern)
     return IsAmericaNamePattern(pattern)
         || IsMapNamePattern(pattern)
         || IsTransNamePattern(pattern)
+        || StrEqual(pattern, NAME_PATTERN_CHRISTMAS, false)
         || IsRainbowNamePattern(pattern)
         || IsGradientNamePattern(pattern)
         || IsTripleGradientNamePattern(pattern);
@@ -488,13 +489,24 @@ static void BuildPaletteName(const char[] name, const int[] colors, int colorCou
         return;
     }
 
+    // Each TF2 RGB escape costs seven bytes. Reserve the complete UTF-8
+    // text, the default-color reset and the terminator before adding colors.
+    int steps = (maxlen - strlen(name) - 2) / 7;
+    if (steps < 1)
+    {
+        strcopy(output, maxlen, name);
+        return;
+    }
+    if (steps > colorCount) steps = colorCount;
     int currentSegment = -1;
     int charIndex = 0;
     int byteIndex = 0;
 
     while (name[byteIndex] != '\0')
     {
-        int segment = (charIndex * colorCount) / charCount;
+        int segment = (charIndex * steps) / charCount;
+        if (steps < colorCount && steps > 1)
+            segment = segment * (colorCount - 1) / (steps - 1);
         segment = segment < colorCount ? segment : colorCount - 1;
 
         if (segment != currentSegment)
@@ -557,7 +569,7 @@ static void BuildRainbowName(const char[] name, char[] output, int maxlen)
     BuildPaletteName(name, colors, sizeof(colors), output, maxlen);
 }
 
-static bool BuildPatternedName(const char[] name, const char[] pattern, char[] output, int maxlen)
+bool BuildPatternedName(const char[] name, const char[] pattern, char[] output, int maxlen)
 {
     if (IsAmericaNamePattern(pattern))
     {
@@ -572,6 +584,12 @@ static bool BuildPatternedName(const char[] name, const char[] pattern, char[] o
     if (IsTransNamePattern(pattern))
     {
         BuildTransName(name, output, maxlen);
+        return true;
+    }
+    if (StrEqual(pattern, NAME_PATTERN_CHRISTMAS, false))
+    {
+        int colors[] = {0xFF4545, 0xFFFFFF, 0x42DB78};
+        BuildPaletteName(name, colors, sizeof(colors), output, maxlen);
         return true;
     }
     if (IsRainbowNamePattern(pattern))

@@ -179,7 +179,7 @@ public Action Command_Colors(int client, int args)
     {
         CPrintToChat(client, "%s", colorLines[i]);
     }
-    CPrintToChat(client, "{default}[Filters] Store owners can use {gold}!america{default}, {gold}!mapflag{default}, {gold}!trans{default}, or {gold}!rainbow{default} for preset patterns.");
+    CPrintToChat(client, "{default}[Filters] Store owners can use {gold}!america{default}, {gold}!mapflag{default}, {gold}!trans{default}, {gold}!rainbow{default}, or {gold}!christmasname{default} for preset patterns.");
     CPrintToChat(client, "{default}[Filters] Gradient access owners can use {gold}!gradient <color1> <color2>{default} or {gold}!hue <color1> <color2>{default}.");
 
     return Plugin_Handled;

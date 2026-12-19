@@ -229,17 +229,22 @@ public Action OnClientSayCommand(int client, const char[] command, const char[] 
         return Plugin_Continue;
     }
 
+    char body[256], chatPattern[NAME_PATTERN_MAX];
+    strcopy(body, sizeof(body), sArgs);
+    if (!ExtractChatPattern(client, body, sizeof(body), chatPattern, sizeof(chatPattern)))
+        return Plugin_Stop;
+
     g_DisguiseChatInProgress[client] = g_DisguiseActive[client];
     bool blacklistRateLimited = Filters_IsBlacklistChatRateLimited(client);
     bool teamChat = StrEqual(command, "say_team");
     ChatContext context;
-    BuildChatContext(client, sArgs, context, blacklistRateLimited);
+    BuildChatContext(client, body, context, blacklistRateLimited);
 
     char publicBody[256];
-    bool hasPrivateOriginal = Filters_FindGoodnightStopperReplacement(client, sArgs, publicBody, sizeof(publicBody));
+    bool hasPrivateOriginal = Filters_FindGoodnightStopperReplacement(client, body, publicBody, sizeof(publicBody));
     if (!hasPrivateOriginal)
     {
-        strcopy(publicBody, sizeof(publicBody), sArgs);
+        strcopy(publicBody, sizeof(publicBody), body);
     }
     else
     {
@@ -272,7 +277,7 @@ public Action OnClientSayCommand(int client, const char[] command, const char[] 
     senderOutput[0] = '\0';
     if (hasPrivateOriginal)
     {
-        Format(senderOutput, sizeof(senderOutput), "%s%s%s%s%s : %s", messageColorTag, dead, teamPrefix, displayName, messageColorTag, sArgs);
+        Format(senderOutput, sizeof(senderOutput), "%s%s%s%s%s : %s", messageColorTag, dead, teamPrefix, displayName, messageColorTag, body);
     }
 
     char originalOutput[256];
@@ -294,6 +299,13 @@ public Action OnClientSayCommand(int client, const char[] command, const char[] 
     {
         g_DisguiseChatInProgress[client] = false;
         return Filters_FinalizeChat(sourceModCommand, passthroughSayAlias);
+    }
+
+    if (chatPattern[0])
+    {
+        int offset = 2 * strlen(messageColorTag) + strlen(dead) + strlen(teamPrefix) + strlen(displayName) + 3;
+        StyleChatBody(output, sizeof(output), offset, chatPattern);
+        if (hasPrivateOriginal) StyleChatBody(senderOutput, sizeof(senderOutput), offset, chatPattern);
     }
 
     if (teamChat)
@@ -343,6 +355,50 @@ static void LogBlacklistedMessage(int client, const char[] message, bool hasBlac
         name, steamId, hasBlacklistedTerm ? 1 : 0, isBlacklistedClient ? 1 : 0, message);
 }
 
+// Treat a preset as a whole-message style. Remove the marker before moderation,
+// then render once after word replacement, without recoloring the chat prefix.
+static bool ExtractChatPattern(int client, char[] body, int size, char[] pattern, int patternSize)
+{
+    if (FindCharInString(body, '{') == -1) return true;
+    static const char tags[][] = {"{christmas}", "{map}", "{rainbow}", "{america}", "{usa}"};
+    static const char styles[][] = {NAME_PATTERN_CHRISTMAS, NAME_PATTERN_MAP, NAME_PATTERN_RAINBOW, NAME_COLOR_AMERICA, NAME_COLOR_AMERICA};
+    static const char items[][] = {CHRISTMAS_NAME_ACCESS_ITEM, MAP_NAME_ACCESS_ITEM, RAINBOW_NAME_ACCESS_ITEM, AMERICA_NAME_ACCESS_ITEM, AMERICA_NAME_ACCESS_ITEM};
+    static const char titles[][] = {"Christmas Name Color", "MAP Flag Name Color", "Rainbow Name Color", "America Flag Name Color", "America Flag Name Color"};
+
+    int first = -1, index = -1;
+    for (int i = 0; i < sizeof(tags); i++)
+    {
+        int pos = StrContains(body, tags[i], false);
+        if (pos != -1 && (first == -1 || pos < first))
+        {
+            first = pos;
+            index = i;
+        }
+    }
+    if (index == -1) return true;
+    if (!ClientHasNamePatternAccess(client, items[index], titles[index])) return false;
+    for (int i = 0; i < sizeof(tags); i++)
+        ReplaceString(body, size, tags[i], "", false);
+    TrimString(body);
+    if (!body[0]) return false;
+    strcopy(pattern, patternSize, styles[index]);
+    return true;
+}
+
+static void StyleChatBody(char[] line, int size, int offset, const char[] pattern)
+{
+    // If a word filter changed the header length, keep its output intact.
+    if (offset < 3 || offset >= strlen(line) || strncmp(line[offset - 3], " : ", 3) != 0) return;
+    char text[256], styled[256];
+    strcopy(text, sizeof(text), line[offset]);
+    CRemoveTags(text, sizeof(text));
+    int room = MAX_MESSAGE_LENGTH - offset - 1;
+    if (room > size - offset) room = size - offset;
+    if (room <= strlen(text) + 1) return;
+    if (BuildPatternedName(text, pattern, styled, room))
+        strcopy(line[offset], size - offset, styled);
+}
+
 bool HandleNameColorCommand(int client, const char[] sArgs)
 {
     if (!sArgs[0])
@@ -364,6 +420,7 @@ bool HandleNameColorCommand(int client, const char[] sArgs)
     bool americaCommand = StrEqual(commandToken, "!america", false) || StrEqual(commandToken, "/america", false);
     bool mapCommand = StrEqual(commandToken, "!mapflag", false) || StrEqual(commandToken, "/mapflag", false);
     bool transCommand = StrEqual(commandToken, "!trans", false) || StrEqual(commandToken, "/trans", false);
+    bool christmasCommand = StrEqual(commandToken, "!christmasname", false);
     bool rainbowCommand = StrEqual(commandToken, "!rainbow", false) || StrEqual(commandToken, "/rainbow", false);
     bool gradientCommand = StrEqual(commandToken, "!gradient", false) || StrEqual(commandToken, "/gradient", false)
         || StrEqual(commandToken, "!hue", false) || StrEqual(commandToken, "/hue", false);
@@ -371,6 +428,7 @@ bool HandleNameColorCommand(int client, const char[] sArgs)
     if (!americaCommand
         && !mapCommand
         && !transCommand
+        && !christmasCommand
         && !rainbowCommand
         && !gradientCommand
         && !StrEqual(commandToken, "!name", false)
@@ -400,6 +458,9 @@ bool HandleNameColorCommand(int client, const char[] sArgs)
     {
         return HandlePresetNamePatternCommand(client, NAME_PATTERN_TRANS, TRANS_NAME_ACCESS_ITEM, "Trans Name Color", "trans");
     }
+
+    if (christmasCommand)
+        return HandlePresetNamePatternCommand(client, NAME_PATTERN_CHRISTMAS, CHRISTMAS_NAME_ACCESS_ITEM, "Christmas Name Color", "Christmas");
 
     if (rainbowCommand)
     {
@@ -452,6 +513,9 @@ bool HandleNameColorCommand(int client, const char[] sArgs)
         return HandlePresetNamePatternCommand(client, NAME_PATTERN_TRANS, TRANS_NAME_ACCESS_ITEM, "Trans Name Color", "trans");
     }
 
+    if (StrEqual(colorName, NAME_PATTERN_CHRISTMAS, false))
+        return HandlePresetNamePatternCommand(client, NAME_PATTERN_CHRISTMAS, CHRISTMAS_NAME_ACCESS_ITEM, "Christmas Name Color", "Christmas");
+
     if (IsRainbowNamePattern(colorName))
     {
         return HandlePresetNamePatternCommand(client, NAME_PATTERN_RAINBOW, RAINBOW_NAME_ACCESS_ITEM, "Rainbow Name Color", "rainbow");
@@ -459,7 +523,7 @@ bool HandleNameColorCommand(int client, const char[] sArgs)
 
     if (!CColorExists(colorName))
     {
-        CPrintToChat(client, "{default}[Filters] Unknown color \"%s\". Example: !name deeppink, !america, !mapflag, !trans, !rainbow, or !gradient blue red", colorName);
+        CPrintToChat(client, "{default}[Filters] Unknown color \"%s\". Example: !name deeppink, !america, !mapflag, !trans, !rainbow, !christmasname, or !gradient blue red", colorName);
         return true;
     }
 
@@ -482,20 +546,20 @@ static void PrintCurrentNamePreference(int client)
         char renderedName[256];
         BuildRenderedClientName(client, renderedName, sizeof(renderedName));
         CPrintToChat(client,
-            "{default}[Filters] Your name color is currently %s. Use !name <color>, !america, !mapflag, !trans, !rainbow, !gradient <color1> <color2>, or !name default.",
+            "{default}[Filters] Your name color is currently %s. Use !name <color>, !america, !mapflag, !trans, !rainbow, !christmasname, !gradient <color1> <color2>, or !name default.",
             renderedName);
     }
     else if (g_NameColors[client][0] != '\0')
     {
         CPrintToChat(client,
-            "{default}[Filters] Your name color is currently {%s}%s{default}. Use !name <color>, !america, !mapflag, !trans, !rainbow, !gradient <color1> <color2>, or !name default.",
+            "{default}[Filters] Your name color is currently {%s}%s{default}. Use !name <color>, !america, !mapflag, !trans, !rainbow, !christmasname, !gradient <color1> <color2>, or !name default.",
             g_NameColors[client],
             g_NameColors[client]);
     }
     else
     {
         CPrintToChat(client,
-            "{default}[Filters] Your name color uses the {teamcolor}team color{default}. Use !name <color>, !america, !mapflag, !trans, !rainbow, or !gradient <color1> <color2> to change it.");
+            "{default}[Filters] Your name color uses the {teamcolor}team color{default}. Use !name <color>, !america, !mapflag, !trans, !rainbow, !christmasname, or !gradient <color1> <color2> to change it.");
     }
 }
 
