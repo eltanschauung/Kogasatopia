@@ -28,7 +28,7 @@ public Plugin myinfo =
     name = "CheckLag",
     author = "Hombre",
     description = "Reports the server's current and expected tickrate.",
-    version = "1.6.0",
+    version = "1.7.0",
     url = "https://kogasa.tf"
 };
 
@@ -184,22 +184,22 @@ Action CheckLag_MonitorTickrate()
 {
     if (g_CheckLagMode == 0)
         return Plugin_Stop;
-    if (GetEngineTime() < g_RoundQuietUntil || !CheckLag_IsRoundRunning())
+    float now = GetEngineTime();
+    float since = g_LagLastMonitorAt;
+    g_LagLastMonitorAt = now;
+    if (now < g_RoundQuietUntil || !CheckLag_IsRoundRunning())
     {
         return Plugin_Continue;
     }
 
     // Kernel reads are never on the frame/scope hot paths, even after a stall.
-    if (g_CheckLagMode == 3) CheckLag_HostPoll(GetEngineTime(), false);
+    int hostSequence = g_CheckLagMode == 3 ? CheckLag_HostPoll(now, false) : 0;
     float current = PluginStats_GetObservedTickrate();
+    if (now < g_NextAdminAlertAt) return Plugin_Continue;
     if (current >= CHECKLAG_HEALTHY_TICKRATE)
     {
-        return Plugin_Continue;
-    }
-
-    float now = GetEngineTime();
-    if (now < g_NextAdminAlertAt)
-    {
+        if (g_CheckLagMode >= 2 && now >= g_LagNextStallAlertAt)
+            CheckLag_CheckStall(now, since, current, hostSequence);
         return Plugin_Continue;
     }
 

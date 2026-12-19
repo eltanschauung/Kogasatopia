@@ -45,14 +45,17 @@ int g_LagFrameStartTick[CHECKLAG_FRAME_LIMIT], g_LagFrameHost[CHECKLAG_FRAME_LIM
 int g_LastFrameTick;
 Profiler g_LagFrameClock;
 float g_LagLastFrameAt;
+float g_LagLastMonitorAt, g_LagNextStallAlertAt;
 char g_LastLagScopeLines[CHECKLAG_SNAPSHOT_SCOPE_LIMIT][384];
 int g_LastLagScopeLineCount, g_LastLagAlertTick;
-bool g_LastLagSnapshotReady;
+bool g_LastLagSnapshotReady, g_LastLagWasStall;
 float g_LastLagAlertAt, g_LastLagAlertRate, g_LastLagAlertFrame;
 char g_LastLagFrameDetail[384];
 
 void CheckLag_ResetFrames()
 {
+    g_LagLastMonitorAt = 0.0;
+    g_LagNextStallAlertAt = 0.0;
     g_LagFrameCount = 0;
     g_LagFrameCursor = 0;
     g_LastFrameTick = GetGameTickCount();
@@ -168,7 +171,7 @@ public void OnGameFrame()
     float now = GetEngineTime();
     float gap = g_LagLastFrameAt > 0.0 ? now - g_LagLastFrameAt : 0.0;
     g_LagLastFrameAt = now;
-    bool slow = now >= g_RoundQuietUntil && gap * 1000.0 >= CHECKLAG_SLOW_FRAME_MS && gap <= 60.0;
+    bool slow = gap >= (CHECKLAG_SLOW_FRAME_MS / 1000.0) && now >= g_RoundQuietUntil && gap <= 60.0;
     // Only sampled mode correlates work between consecutive frame boundaries.
     if (g_CheckLagMode == 3)
     {
@@ -191,6 +194,68 @@ public void OnGameFrame()
     g_LagFrameTick[row] = g_LastFrameTick;
     g_LagFrameCursor = (row + 1) % CHECKLAG_FRAME_LIMIT;
     if (g_LagFrameCount < CHECKLAG_FRAME_LIMIT) g_LagFrameCount++;
+}
+
+// Consume only newly recorded gaps. A healthy one-second average can include
+// catch-up ticks after a pause. Never re-alert on an old five-second peak.
+void CheckLag_CheckStall(float now, float since, float rate, int hostSequence)
+{
+    float waitMs = -1.0, windowMs;
+    if (hostSequence > 0)
+    {
+        int host = (g_LagHostCursor + CHECKLAG_HOST_LIMIT - 1) % CHECKLAG_HOST_LIMIT;
+        waitMs = g_LagHostSamples[host].waitMs;
+        windowMs = g_LagHostSamples[host].windowMs;
+    }
+
+    int slow, frameTick;
+    float peak;
+    int row = g_LagFrameCursor;
+    for (int i = 0; i < g_LagFrameCount; i++)
+    {
+        if (--row < 0) row = CHECKLAG_FRAME_LIMIT - 1;
+        if (g_LagFrameAt[row] <= since) break;
+        slow++;
+        if (g_LagFrameGap[row] > peak)
+        {
+            peak = g_LagFrameGap[row];
+            frameTick = g_LagFrameTick[row];
+        }
+    }
+    // Three tick periods in one gap, two missed deadlines, or at least
+    // 30 ms runnable but unscheduled per second of measured wall time.
+    bool pressure = windowMs > 0.0 && waitMs >= windowMs * 0.03;
+    if (slow < 2 && peak < 0.045 && !pressure) return;
+
+    // One compact record per 15s. Leave the tickrate-drop cooldown untouched.
+    g_LagNextStallAlertAt = now + CHECKLAG_DETAIL_INTERVAL;
+    int tick = GetGameTickCount();
+    float peakMs = peak * 1000.0;
+    char message[320];
+    FormatEx(message, sizeof(message),
+        "v=4|mode=%d|alert_tick=%d|rate=%.3f|snapshot_kind=stall|frame_peak_ms=%.2f|frame_tick=%d|slow_frames=%d|runnable_wait_ms=%.2f|window_ms=%.2f|host_seq=%d",
+        g_CheckLagMode, tick, rate, peakMs, frameTick, slow, waitMs, windowMs, hostSequence);
+    PluginStats_Record("tick_stall", message);
+    LogMessage("[CheckLag] %s", message);
+    g_LastLagWasStall = true;
+    g_LastLagSnapshotReady = true;
+    g_LastLagAlertAt = now;
+    g_LastLagAlertTick = tick;
+    g_LastLagAlertRate = rate;
+    g_LastLagAlertFrame = peakMs;
+    g_LastLagScopeLineCount = 0;
+    if (pressure)
+        FormatEx(g_LastLagFrameDetail, sizeof(g_LastLagFrameDetail),
+            "Main thread waited %.1f ms for CPU over %.2f s. Frames of 30 ms or more: %d.", waitMs, windowMs / 1000.0, slow);
+    else
+        FormatEx(g_LastLagFrameDetail, sizeof(g_LastLagFrameDetail),
+            "Frame gap %.1f ms at tick #%d. Frames of 30 ms or more: %d.", peakMs, frameTick, slow);
+
+    for (int client = 1; client <= MaxClients; client++)
+    {
+        if (IsClientInGame(client) && !IsFakeClient(client) && (GetUserFlagBits(client) & ADMFLAG_ROOT))
+            CPrintToChat(client, "{gold}[CheckLag]{default} %s ({green}%.1f tick/s{default})", g_LastLagFrameDetail, rate);
+    }
 }
 
 int CheckLag_RecentFrameRow()
@@ -289,6 +354,7 @@ void CheckLag_LogBasicSnapshot(int tick, float current, float maximum, bool manu
     g_LastLagAlertRate = current;
     g_LastLagAlertFrame = peak;
     g_LastLagScopeLineCount = 0;
+    g_LastLagWasStall = false;
     g_LastLagSnapshotReady = true;
     FormatEx(g_LastLagFrameDetail, sizeof(g_LastLagFrameDetail),
         "Coarse frame-gap estimate %.2f ms at tick %d. No callback attribution in this snapshot; mode 3 samples detail.", peak, frameTick);
@@ -340,6 +406,7 @@ void CheckLag_LogSnapshot(int alertTick, float current, float maximum, int measu
     g_LastLagAlertRate = current;
     g_LastLagAlertFrame = framePeak;
     g_LastLagScopeLineCount = 0;
+    g_LastLagWasStall = false;
     g_LastLagSnapshotReady = true;
     CheckLag_LogFrames(alertTick);
     if (g_LagHostReady)
@@ -422,6 +489,12 @@ public Action Command_LagDetails(int client, int args)
     }
     if (g_LastLagSnapshotReady)
     {
+        if (g_LastLagWasStall)
+        {
+            ReplyToCommand(client, "[CheckLag] Stall at tick #%d (%.1f s ago), %.1f tick/s. %s",
+                g_LastLagAlertTick, GetEngineTime() - g_LastLagAlertAt, g_LastLagAlertRate, g_LastLagFrameDetail);
+            return Plugin_Handled;
+        }
         ReplyToCommand(client, "[CheckLag] Saved alert Tick #%d (%.1f seconds ago): %.1f tick/s; recent frame peak %.1f ms. Inclusive times:",
             g_LastLagAlertTick, GetEngineTime() - g_LastLagAlertAt, g_LastLagAlertRate, g_LastLagAlertFrame);
         if (g_LastLagFrameDetail[0]) ReplyToCommand(client, "[CheckLag] %s", g_LastLagFrameDetail);

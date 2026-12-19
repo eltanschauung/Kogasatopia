@@ -1,4 +1,4 @@
-# Bounded CheckLag modes (1.6)
+# Bounded CheckLag modes (1.7)
 
 The default remains `sm_checklag_mode 1`; valid values are 0..3. Mode changes
 are immediate and clear stale evidence. The upper bound is refreshed on plugin
@@ -39,7 +39,19 @@ scope hot path. A stall cannot force another counter read. CPU/wait/fault/I/O
 values describe an explicitly measured sampling window, not a specific frame.
 Unavailable counters remain -1. No external/native stack recorder is launched.
 
-Each automatic alert emits three records in modes 1 and 2: the alert, one
+When the one-second rate is healthy, modes 2 and 3 check newly recorded
+gaps for one pause of at least 45 ms or two of at least 30 ms between polls.
+Mode 3 also checks for at least 30 ms of runnable wait per second of the
+actual host sample window. An increasing thread wait counter is usable even
+when the global scheduler statistics switch is off. Static, unavailable or
+reset counters yield no pressure alert. Wait over a window cannot prove
+that a particular tick missed its deadline.
+
+These stalls emit one compact tick_stall event at most every 15 seconds.
+The separate cooldown leaves normal tickrate alerts available. No additional
+timers, host reads or profiling samples are used.
+
+Each automatic tickrate drop emits three records in modes 1 and 2: the alert, one
 completed-observer summary and one emission-cost summary. Mode 3 adds at most
 two frame records, one host window, two scope summaries and two calls: at most
 ten records total. Detailed snapshots are separated by at least 15 seconds;

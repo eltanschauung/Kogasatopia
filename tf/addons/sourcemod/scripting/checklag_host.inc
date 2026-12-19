@@ -32,7 +32,7 @@ enum struct CheckLagHostSample
 
 CheckLagHostSample g_LagHostSamples[CHECKLAG_HOST_LIMIT];
 int g_LagHostCursor, g_LagHostSequence;
-bool g_LagHostReady, g_LagHostWaitEnabled;
+bool g_LagHostReady;
 float g_LagHostNextAt;
 Profiler g_LagHostClock;
 Profiler g_LagHostIntervalClock;
@@ -59,16 +59,6 @@ void CheckLag_HostReset()
     if (g_CheckLagMode != 3) return;
     if (g_LagHostIntervalClock == null) g_LagHostIntervalClock = new Profiler();
     g_LagHostIntervalClock.Start();
-    g_LagHostWaitEnabled = false;
-    // SourceMod prefixes ordinary filenames with the game directory; file://
-    // explicitly selects these absolute, read-only kernel paths.
-    File file = OpenFile("file:///proc/sys/kernel/sched_schedstats", "rt");
-    char value[16];
-    if (file != null)
-    {
-        if (file.ReadLine(value, sizeof(value))) g_LagHostWaitEnabled = StringToInt(value) != 0;
-        delete file;
-    }
 }
 
 static void CheckLag_HostRead(CheckLagHostSample sample)
@@ -88,7 +78,6 @@ static void CheckLag_HostRead(CheckLagHostSample sample)
             && CheckLag_ParseCounter(token, sample.slices))
         {
             sample.flags |= CHECKLAG_HOST_CPU;
-            if (g_LagHostWaitEnabled) sample.flags |= CHECKLAG_HOST_WAIT;
         }
         delete file;
     }
@@ -152,9 +141,15 @@ int CheckLag_HostPoll(float now, bool stalled)
         {
             sample.cpuMs = CheckLag_CounterDelta(sample.cpu, old.cpu, true);
             sample.sliceDelta = CheckLag_CounterDelta(sample.slices, old.slices);
+            // This kernel advances thread run delay even with sched_schedstats=0.
+            // Trust an advancing counter, never a missing, static or reset one.
+            float delay = CheckLag_CounterDelta(sample.wait, old.wait, true);
+            if (delay > 0.0)
+            {
+                sample.flags |= CHECKLAG_HOST_WAIT;
+                sample.waitMs = delay;
+            }
         }
-        if ((available & CHECKLAG_HOST_WAIT) != 0)
-            sample.waitMs = CheckLag_CounterDelta(sample.wait, old.wait, true);
         if ((available & CHECKLAG_HOST_FAULTS) != 0)
         {
             sample.minorDelta = CheckLag_CounterDelta(sample.minor, old.minor);

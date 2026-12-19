@@ -85,4 +85,34 @@ class ModePolicy(unittest.TestCase):
         for start in range(stride**2):
             self.assertLessEqual(sum(sampled(t) for t in range(start,start+66))*budget,160)
 
+    def test_stall_policy_replays_scheduler_and_frame_windows(self):
+        # Replay the actual numeric comparisons in the SourcePawn monitor.
+        stall=body(DIAG,'void CheckLag_CheckStall(')
+        fraction=float(re.search(r'waitMs >= windowMs [*] ([0-9.]+)',stall)[1])
+        count,seconds=re.search(r'slow < (\d+) && peak < ([0-9.]+)',stall).groups()
+        def alerts(gaps,wait=-1,window=0):
+            slow=[g for g in gaps if g>=constant(DIAG,'CHECKLAG_SLOW_FRAME_MS')]
+            return (len(slow)>=int(count) or max(slow,default=0)>=1000*float(seconds)
+                    or (window>0 and wait>=window*fraction))
+        for wait in (1.39,10.56,1.08,1.0,0.5,1.83,4.16,5.42,0.34):
+            self.assertFalse(alerts([],wait,1000))
+        for wait in (44.05,147.43):
+            self.assertTrue(alerts([],wait,1000))
+        self.assertTrue(alerts([],191.48,2000))
+        self.assertFalse(alerts([],31,2000))
+        self.assertFalse(alerts([30]))
+        self.assertTrue(alerts([30,31]))
+        self.assertTrue(alerts([45]))
+        self.assertFalse(alerts([15,17],-1,1000))
+        self.assertIn('g_LagFrameAt[row] <= since',stall)
+        self.assertIn('now + CHECKLAG_DETAIL_INTERVAL',stall)
+        self.assertNotIn('g_NextAdminAlertAt =',stall)
+        self.assertEqual(stall.count('PluginStats_Record('),1)
+        self.assertNotRegex(stall,r'GetClientAvg|HostPoll|OpenFile|LogSnapshot')
+        self.assertIn('if (delay > 0.0)',HOST)
+        self.assertNotIn('g_LagHostWaitEnabled',HOST)
+        monitor=body(MAIN,'Action CheckLag_MonitorTickrate()')
+        self.assertEqual(monitor.count('CheckLag_HostPoll('),1)
+        self.assertIn('g_CheckLagMode >= 2 && now >= g_LagNextStallAlertAt',monitor)
+
 if __name__=='__main__': unittest.main()
