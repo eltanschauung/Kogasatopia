@@ -6,10 +6,12 @@ public void WhaleBalance_PlayerHurt(Event event, const char[] name, bool dontBro
     int attacker = GetClientOfUserId(event.GetInt("attacker"));
     int victim = GetClientOfUserId(event.GetInt("userid"));
     if (attacker <= 0 || victim <= 0 || attacker == victim || event.GetInt("damageamount") <= 0
-        || !IsClientInGame(attacker) || !IsClientInGame(victim)
-        || GetClientTeam(attacker) < TEAM_RED || GetClientTeam(victim) < TEAM_RED
-        || GetClientTeam(attacker) == GetClientTeam(victim))
+        || !IsClientInGame(attacker) || !IsClientInGame(victim))
         return;
+    int attackerTeam = GetClientTeam(attacker);
+    if (attackerTeam < TEAM_RED) return;
+    int victimTeam = GetClientTeam(victim);
+    if (victimTeam < TEAM_RED || attackerTeam == victimTeam) return;
     g_LastVolunteerEnemyDamageAt[attacker] = GetEngineTime();
     g_VolunteerDamageSerial[attacker] = GetClientSerial(attacker);
 }
