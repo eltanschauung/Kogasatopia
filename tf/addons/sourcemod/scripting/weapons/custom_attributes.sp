@@ -206,9 +206,10 @@ public void WeaponsCustomAttributes_CollectFrame(int generation)
 	KogasaPerfEnd(profile, "WeaponsCustomAttributes_GarbageCollect");
 }
 
-int WeaponsCustomAttributes_GetToken(int entity) {
+int WeaponsCustomAttributes_GetToken(int entity, bool &present = false) {
 	Address pCustomAttr = WeaponsAttrib_GetByDefIndex(entity, ATTRID_CUSTOM_STORAGE);
-	if (pCustomAttr == Address_Null) {
+	present = pCustomAttr != Address_Null;
+	if (!present) {
 		return 0;
 	}
 
@@ -257,9 +258,10 @@ public Action WeaponsCustomAttributes_PerfStatus(int client,int args) {
 }
 
 KeyValues WeaponsCustomAttributes_ResolveStruct(int entity, bool validate) {
-	int token = WeaponsCustomAttributes_GetToken(entity);
+	bool present;
+	int token = WeaponsCustomAttributes_GetToken(entity, present);
 	if (token <= 0) {
-		if (validate && WeaponsAttrib_GetByDefIndex(entity, ATTRID_CUSTOM_STORAGE)) {
+		if (validate && present) {
 			WeaponsAttrib_RemoveByDefIndex(entity, ATTRID_CUSTOM_STORAGE);
 		}
 		return null;
@@ -273,7 +275,7 @@ KeyValues WeaponsCustomAttributes_ResolveStruct(int entity, bool validate) {
 		return kv;
 	}
 
-	if (validate && WeaponsAttrib_GetByDefIndex(entity, ATTRID_CUSTOM_STORAGE)) {
+	if (validate) {
 		WeaponsAttrib_RemoveByDefIndex(entity, ATTRID_CUSTOM_STORAGE);
 	}
 	return null;

@@ -313,14 +313,26 @@ static void WeaponsGameplay_ApplyConfiguredAttributesImpl(int client, int index,
 	if (!WeaponsGameplay_JumpToConfiguredWeapon(index))
 		return;
 
-	if (WeaponsGameplay_IsAllowedForClient(client))
+	if (!WeaponsGameplay_IsAllowedForClient(client))
 	{
-		WeaponsGameplay_ApplyGameAttributeSection(entity);
-		WeaponsGameplay_ApplyCustomAttributeSection(entity);
-		Weapons_NotifyItemRuntimeStateReady(client, entity);
+		g_hWeaponsGameplayConfig.Rewind();
+		return;
 	}
 
+	// Only an initially full clip should grow when the configured capacity increases.
+	int oldMax = GetWeaponMaxClip(entity);
+	bool wasFull = oldMax > 0 && GetClip(entity) == oldMax;
+	WeaponsGameplay_ApplyGameAttributeSection(entity);
+	WeaponsGameplay_ApplyCustomAttributeSection(entity);
+	Weapons_NotifyItemRuntimeStateReady(client, entity);
 	g_hWeaponsGameplayConfig.Rewind();
+
+	if (wasFull)
+	{
+		int newMax = GetWeaponMaxClip(entity);
+		if (newMax > oldMax)
+			SetClip_Weapon(entity, newMax);
+	}
 }
 
 // Read one stable snapshot of the equipped slots after GiveNamedItem settles.

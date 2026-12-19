@@ -656,6 +656,7 @@ void UpdateClientWeaponModel(int client, int expectedWeapon = INVALID_ENT_REFERE
 }
 
 void UpdateClientWearableModels(int client) {
+	bool noExtraSources = false;
 	int count = WeaponsUtil_GetPlayerWearableCount(client);
 	for (int i = 0; i < count; i++) {
 		int wearable = WeaponsUtil_GetPlayerWearable(client, i);
@@ -666,7 +667,8 @@ void UpdateClientWearableModels(int client) {
 		char model[PLATFORM_MAX_PATH];
 		if (GetEntityClientModelOverride(wearable, model, sizeof(model))) {
 			ApplyWearableModelOverride(wearable, model);
-		} else if (GetExtraWearableModelOverride(client, wearable, model, sizeof(model))) {
+			noExtraSources = false;
+		} else if (!noExtraSources && GetExtraWearableModelOverride(client, wearable, model, sizeof(model), noExtraSources)) {
 			ApplyWearableModelOverride(wearable, model);
 		}
 	}
@@ -677,35 +679,38 @@ bool GetEntityClientModelOverride(int entity, char[] model, int maxlen) {
 			|| TF2CustAttr_GetString(entity, "worldmodel override", model, maxlen);
 }
 
-bool GetExtraWearableModelOverride(int client, int wearable, char[] model, int maxlen) {
+bool GetExtraWearableModelOverride(int client, int wearable, char[] model, int maxlen, bool &noExtraSources) {
 	int wearableDefIndex = GetEntityItemDefinitionIndex(wearable);
 	if (wearableDefIndex <= 0) {
 		return false;
 	}
 
+	bool hasSource = false;
 	int activeWeapon = TF2_GetClientActiveWeapon(client);
-	if (TryGetExtraWearableModelOverrideFromEntity(activeWeapon, wearableDefIndex, model, maxlen)) {
+	if (TryGetExtraWearableModelOverrideFromEntity(activeWeapon, wearableDefIndex, model, maxlen, hasSource)) {
 		return true;
 	}
 
 	for (int slot = 0; slot < 7; slot++) {
 		int loadoutEntity = WeaponsUtil_GetPlayerLoadoutEntity(client, slot);
-		if (TryGetExtraWearableModelOverrideFromEntity(loadoutEntity, wearableDefIndex, model, maxlen)) {
+		if (TryGetExtraWearableModelOverrideFromEntity(loadoutEntity, wearableDefIndex, model, maxlen, hasSource)) {
 			return true;
 		}
 	}
 
 	for (int slot = 0; slot <= 5; slot++) {
 		int weapon = GetPlayerWeaponSlot(client, slot);
-		if (TryGetExtraWearableModelOverrideFromEntity(weapon, wearableDefIndex, model, maxlen)) {
+		if (TryGetExtraWearableModelOverrideFromEntity(weapon, wearableDefIndex, model, maxlen, hasSource)) {
 			return true;
 		}
 	}
 
+	// A non-matching source may still apply to a later wearable in this pass.
+	noExtraSources = !hasSource;
 	return false;
 }
 
-bool TryGetExtraWearableModelOverrideFromEntity(int entity, int wearableDefIndex, char[] model, int maxlen) {
+bool TryGetExtraWearableModelOverrideFromEntity(int entity, int wearableDefIndex, char[] model, int maxlen, bool &hasSource) {
 	if (!IsValidEntity(entity)) {
 		return false;
 	}
@@ -715,6 +720,7 @@ bool TryGetExtraWearableModelOverrideFromEntity(int entity, int wearableDefIndex
 		return false;
 	}
 
+	hasSource = true;
 	int entityDefIndex = GetEntityItemDefinitionIndex(entity);
 	if (entityDefIndex != wearableDefIndex && !ItemDefsShareDefaultLoadoutSlot(entityDefIndex, wearableDefIndex)) {
 		return false;

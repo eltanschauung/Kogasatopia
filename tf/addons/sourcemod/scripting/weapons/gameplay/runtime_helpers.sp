@@ -74,17 +74,7 @@ int WeaponsProfiled_OnGiveNamedItemPost(int client, int itemDefinitionIndex, int
 			WeaponsAttrib_SetByName(entityIndex, "killstreak tier", 1.0);
 		}
 
-		int oldMax = GetWeaponMaxClip(entityIndex);
-		int oldClip = GetClip(entityIndex);
-
 		WeaponsGameplay_ApplyConfiguredAttributes(client, itemDefinitionIndex, entityIndex);
-
-		int newMax = GetWeaponMaxClip(entityIndex);
-		if (oldMax > 0 && oldClip == oldMax && newMax > oldMax)
-		{
-			SetClip_Weapon(entityIndex, newMax);
-		}
-
 		WeaponsGameplay_QueueWearerAttributeRefresh(client);
 	}
 

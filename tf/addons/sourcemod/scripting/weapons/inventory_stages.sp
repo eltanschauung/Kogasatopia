@@ -112,15 +112,21 @@ static int WeaponsInventoryStages_Owner(int entity)
         ? GetEntPropEnt(entity, Prop_Send, "m_hOwnerEntity") : 0;
 }
 
-int WeaponsInventoryStages_Begin(WeaponsInventoryStage stage, int client)
+int WeaponsInventoryStages_Begin(WeaponsInventoryStage stage, int entity, DHookParam params = null)
 {
     int depth = g_WeaponsInventoryStageDepth[stage]++;
     if (depth >= WEAPONS_INVENTORY_STAGE_DEPTH) return -1;
-    g_WeaponsInventoryStageClients[stage][depth] = client;
-    g_WeaponsInventoryStageDetails[stage][depth][0] = '\0';
-    g_WeaponsInventoryStageProfiles[stage][depth] =
-        g_WeaponsInventoryDiagnostics != null && g_WeaponsInventoryDiagnostics.BoolValue
-        && g_WeaponsInventoryProfileDepth > 0 ? KogasaPerfBegin() : -1;
+    int profile = g_WeaponsInventoryProfileDepth > 0 && g_WeaponsInventoryDiagnostics != null
+        && g_WeaponsInventoryDiagnostics.BoolValue ? KogasaPerfBegin() : -1;
+    g_WeaponsInventoryStageProfiles[stage][depth] = profile;
+    if (profile >= 0)
+    {
+        int client = entity;
+        if (params != null) client = params.Get(1);
+        else if (stage == InventoryStage_ExtraWearables) client = WeaponsInventoryStages_Owner(entity);
+        g_WeaponsInventoryStageClients[stage][depth] = client;
+        g_WeaponsInventoryStageDetails[stage][depth][0] = '\0';
+    }
     return depth;
 }
 
@@ -162,7 +168,7 @@ public MRESReturn WeaponsInventoryStage_ValidateWeapons_Post(int entity, DHookPa
 
 public MRESReturn WeaponsInventoryStage_WeaponGiveTo_Pre(int entity, DHookParam params)
 {
-    WeaponsInventoryStages_Begin(InventoryStage_WeaponGiveTo, params.Get(1));
+    WeaponsInventoryStages_Begin(InventoryStage_WeaponGiveTo, 0, params);
     return MRES_Ignored;
 }
 public MRESReturn WeaponsInventoryStage_WeaponGiveTo_Post(int entity, DHookParam params)
@@ -173,7 +179,7 @@ public MRESReturn WeaponsInventoryStage_WeaponGiveTo_Post(int entity, DHookParam
 
 public MRESReturn WeaponsInventoryStage_WearableGiveTo_Pre(int entity, DHookParam params)
 {
-    WeaponsInventoryStages_Begin(InventoryStage_WearableGiveTo, params.Get(1));
+    WeaponsInventoryStages_Begin(InventoryStage_WearableGiveTo, 0, params);
     return MRES_Ignored;
 }
 public MRESReturn WeaponsInventoryStage_WearableGiveTo_Post(int entity, DHookParam params)
@@ -184,7 +190,7 @@ public MRESReturn WeaponsInventoryStage_WearableGiveTo_Post(int entity, DHookPar
 
 public MRESReturn WeaponsInventoryStage_EconGiveTo_Pre(int entity, DHookParam params)
 {
-    WeaponsInventoryStages_Begin(InventoryStage_EconGiveTo, params.Get(1));
+    WeaponsInventoryStages_Begin(InventoryStage_EconGiveTo, 0, params);
     return MRES_Ignored;
 }
 public MRESReturn WeaponsInventoryStage_EconGiveTo_Post(int entity, DHookParam params)
@@ -195,7 +201,7 @@ public MRESReturn WeaponsInventoryStage_EconGiveTo_Post(int entity, DHookParam p
 
 public MRESReturn WeaponsInventoryStage_ExtraWearables_Pre(int entity)
 {
-    WeaponsInventoryStages_Begin(InventoryStage_ExtraWearables, WeaponsInventoryStages_Owner(entity));
+    WeaponsInventoryStages_Begin(InventoryStage_ExtraWearables, entity);
     return MRES_Ignored;
 }
 public MRESReturn WeaponsInventoryStage_ExtraWearables_Post(int entity)
