@@ -162,16 +162,14 @@ public Action GameplayRewards_OnTakeDamage(
 	float damagePosition[3],
 	int damageCustom)
 {
-	if (damage <= 0.0
-		|| !Client_IsHumanInGame(victim)
-		|| !Client_IsHumanInGame(attacker)
-		|| attacker == victim
-		|| GetClientTeam(victim) <= 1
-		|| GetClientTeam(attacker) <= 1
-		|| GetClientTeam(victim) == GetClientTeam(attacker))
-	{
+	if (damage <= 0.0 || attacker == victim
+		|| !Client_IsHumanInGame(victim) || !Client_IsHumanInGame(attacker))
 		return Plugin_Continue;
-	}
+
+	int victimTeam = GetClientTeam(victim);
+	if (victimTeam <= 1) return Plugin_Continue;
+	int attackerTeam = GetClientTeam(attacker);
+	if (attackerTeam <= 1 || victimTeam == attackerTeam) return Plugin_Continue;
 
 	g_LastDamageAttackerUserId[victim] = GetClientUserId(attacker);
 	int damageWeapon = ResolveDamageWeapon(weapon, inflictor);
