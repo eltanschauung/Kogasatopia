@@ -43,6 +43,7 @@ enum struct MemoryPatchData
 }
 
 bool g_bIsEnabled;
+bool g_bAutoJumpEnabled;
 
 ArrayList g_hMemoryPatches;
 Cookie g_hCookieAutoJumpDisabled;
@@ -83,6 +84,8 @@ public void OnPluginStart()
 	sm_bhop_enablebunnyhopping = CreateConVar("sm_bhop_enablebunnyhopping", "1", "When set, allows player speed to exceed maximum running speed.");
 	sm_bhop_enablebunnyhopping.AddChangeHook(OnConVarChanged_EnableMemoryPatch);
 	sm_bhop_autojump = CreateConVar("sm_bhop_autojump", "1", "When set, players automatically re-jump while holding the jump button.");
+	g_bAutoJumpEnabled = sm_bhop_autojump.BoolValue;
+	sm_bhop_autojump.AddChangeHook(OnConVarChanged_AutoJump);
 	sm_bhop_autojump_falldamage = CreateConVar("sm_bhop_autojump_falldamage", "0", "When set, players will take fall damage while auto-bunnyhopping.");
 	sm_bhop_duckjump = CreateConVar("sm_bhop_duckjump", "1", "When set, allows jumping while ducked.");
 	sm_bhop_duckjump.AddChangeHook(OnConVarChanged_EnableMemoryPatch);
@@ -152,7 +155,7 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 	if (!g_bIsEnabled)
 		return Plugin_Continue;
 
-	if (!sm_bhop_autojump.BoolValue)
+	if (!g_bAutoJumpEnabled)
 		return Plugin_Continue;
 
 	g_bIsBunnyHopping[client] = false;
@@ -180,7 +183,9 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 				}
 			}
 		}
-		else if (CanAirDash(client) || CanDeployParachute(client))
+		// Once a release qualifies, only a jump press or landing can clear it.
+		// The press still checks current dash and parachute availability.
+		else if (!g_bInJumpRelease[client] && (CanAirDash(client) || CanDeployParachute(client)))
 		{
 			g_bInJumpRelease[client] = true;
 		}
@@ -202,6 +207,11 @@ public void OnClientCookiesCached(int client)
 	g_hCookieAutoJumpDisabled.Get(client, value, sizeof(value));
 
 	StringToIntEx(value, g_bDisabledAutoBhop[client]);
+}
+
+void OnConVarChanged_AutoJump(ConVar convar, const char[] oldValue, const char[] newValue)
+{
+	g_bAutoJumpEnabled = convar.BoolValue;
 }
 
 void OnConVarChanged_EnablePlugin(ConVar convar, const char[] oldValue, const char[] newValue)
@@ -246,7 +256,8 @@ Action ConCmd_ToggleAutoBunnyhopping(int client, int args)
 
 Action OnClientTakeDamage(int victim, int &attacker, int &inflictor, float &damage, int &damagetype)
 {
-	if (sm_bhop_autojump.BoolValue && !sm_bhop_autojump_falldamage.BoolValue && g_bIsBunnyHopping[victim] && (attacker == 0) && (damagetype & DMG_FALL))
+	if (attacker == 0 && (damagetype & DMG_FALL) && g_bIsBunnyHopping[victim]
+		&& g_bAutoJumpEnabled && !sm_bhop_autojump_falldamage.BoolValue)
 	{
 		damage = 0.0;
 		return Plugin_Changed;
