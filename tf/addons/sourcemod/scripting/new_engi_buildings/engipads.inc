@@ -97,6 +97,9 @@ enum //Plugin Enabled states
 
 /* Global vars */
 static int g_iPadType[2048];
+static int g_TeleporterRefs[sizeof(g_iPadType)];
+static int g_TeleporterCount;
+static int g_FramesToTeleporterRefresh;
 static int g_iObjectParticle[2048];
 static int g_iPlayerDamageTaken[MAXPLAYERS + 1];
 static float g_flPlayerBoostEndTime[MAXPLAYERS + 1];
@@ -289,6 +292,7 @@ public Action Timer_PadsAnnounce(Handle hTimer)
 
 void EngiPads_OnMapStart()
 {
+	g_FramesToTeleporterRefresh = 0;
 	g_hPadTimerAnnounce = INVALID_HANDLE;
 	for (int client = 1; client <= MaxClients; client++)
 		g_flNextPadSlipSound[client] = 0.0;
@@ -309,6 +313,8 @@ void EngiPads_OnMapStart()
 
 void EngiPads_OnMapEnd()
 {
+	g_TeleporterCount = 0;
+	g_FramesToTeleporterRefresh = 0;
 	delete g_MinimumTeleporterTimer;
 	g_MinimumTeleporterTimer = null;
 	g_MinimumTeleporterQueue.Clear();
@@ -374,6 +380,7 @@ public void ObjectBuilt(Event event, const char[] name, bool dontBroadcast)
     if (view_as<TFObjectType>(event.GetInt("object")) != TFObject_Teleporter)
         return;
 
+    g_FramesToTeleporterRefresh = 0;
     int builder = GetClientOfUserId(event.GetInt("userid"));
     int obj = event.GetInt("index");
     if (!Client_IsInGame(builder) || obj <= MaxClients || obj >= sizeof(g_iPadType)
@@ -532,23 +539,17 @@ public Action HookSound(int clients[MAXPLAYERS], int &numClients, char sample[PL
 		int &entity, int &channel, float &volume, int &level, int &pitch, int &flags,
 		char soundEntry[PLATFORM_MAX_PATH], int &seed)
 {
-	if (IsValidEntity(entity))
-	{
-		char className[64];
-		GetEntityClassname(entity, className, sizeof(className));
-	
-		if (StrEqual(className, "obj_attachment_sapper") && TF2_GetObjectType(entity) == TFObject_Sapper && channel == SNDCHAN_STATIC)
-		{
-			if (GetEntPropEnt(entity, Prop_Send, "m_hBuiltOnEntity") == -1)
-			{
-				if (StrEqual(sample, "weapons/sapper_timer.wav") || StrContains(sample, "spy_tape") != -1)
-				{
-					return Plugin_Handled;	//I need to block the duplicate sapping sound otherwise it'll loop forever.
-				}
-			}
-		}
-	}
-		
+	// Only detached sappers on the static channel can produce this duplicate.
+	if (channel != SNDCHAN_STATIC || !IsValidEntity(entity))
+		return Plugin_Continue;
+
+	char className[64];
+	GetEntityClassname(entity, className, sizeof(className));
+	if (StrEqual(className, "obj_attachment_sapper") && TF2_GetObjectType(entity) == TFObject_Sapper
+		&& GetEntPropEnt(entity, Prop_Send, "m_hBuiltOnEntity") == -1
+		&& (StrEqual(sample, "weapons/sapper_timer.wav") || StrContains(sample, "spy_tape") != -1))
+		return Plugin_Handled;
+
 	return Plugin_Continue;
 }
 
@@ -578,50 +579,70 @@ public Action EurekaTeleport(int iClient, const char[] szCommand, int nArgs)
 	return Plugin_Continue;
 }
 
+public void OnEntityCreated(int entity, const char[] classname)
+{
+	// Wait for entity creation to finish and coalesce creations in one frame.
+	if (classname[0] == 'o' && StrEqual(classname, "obj_teleporter"))
+		g_FramesToTeleporterRefresh = 0;
+}
+
+static void RefreshPadTeleporters()
+{
+	g_TeleporterCount = 0;
+	int ent = -1;
+	while ((ent = FindEntityByClassname(ent, "obj_teleporter")) != -1)
+	{
+		if (ent > MaxClients && ent < sizeof(g_iPadType))
+			g_TeleporterRefs[g_TeleporterCount++] = EntIndexToEntRef(ent);
+	}
+	// Also reconcile unusual spawns or classname changes without creation events.
+	g_FramesToTeleporterRefresh = 128;
+}
+
 public void OnGameFrame()
 {
 	if (cvarPads[PadsEnabled].IntValue == EngiPads_Disabled)
 		return;
-	
-	int i = -1;
-	while ((i = FindEntityByClassname2(i, "obj_teleporter")) != -1)
+
+	if (g_FramesToTeleporterRefresh <= 0)
+		RefreshPadTeleporters();
+	g_FramesToTeleporterRefresh--;
+
+	int kept;
+	for (int slot = 0; slot < g_TeleporterCount; slot++)
 	{
-		if (IsValidEntity(i))
+		int ref = g_TeleporterRefs[slot];
+		int i = EntRefToEntIndex(ref);
+		if (i == INVALID_ENT_REFERENCE) continue;
+		if (slot != kept) g_TeleporterRefs[kept] = ref;
+		kept++;
+
+		if (g_iPadType[i])
 		{
-			if (g_iPadType[i])
-				OnPadThink(i);
-			
-			else if (g_iPadType[i] == PadType_None && !GetEntProp(i, Prop_Send, "m_bWasMapPlaced"))
-			{
-				int iMatch = TF2_GetMatchingTeleporter(i);
-				if (IsValidEntity(iMatch))
-				{
-					if ((g_iPadType[iMatch] || iMatch == i) && !GetEntProp(i, Prop_Send, "m_bDisabled"))
-					{
-						TF2_DisableObject(i);	//Disable Teleporters that are matched with Pads.
-						if (iMatch != i)
-							TF2_SetMatchingTeleporter(i, i);	//Unlink them so upgrades/sappers don't transfer over.
-					}
-				}
-			}
+			OnPadThink(i);
+			continue;
+		}
+		if (GetEntProp(i, Prop_Send, "m_bWasMapPlaced")) continue;
+		int iMatch = TF2_GetMatchingTeleporter(i);
+		if (iMatch > MaxClients && iMatch < sizeof(g_iPadType) && IsValidEntity(iMatch)
+			&& (g_iPadType[iMatch] || iMatch == i) && !GetEntProp(i, Prop_Send, "m_bDisabled"))
+		{
+			TF2_DisableObject(i);
+			if (iMatch != i)
+				TF2_SetMatchingTeleporter(i, i);
 		}
 	}
+	g_TeleporterCount = kept;
 }
 
 void OnPadThink(int iPad)
 {
-	float flConstructed = GetEntPropFloat(iPad, Prop_Send, "m_flPercentageConstructed");
-	bool bBuilding = view_as<bool>(GetEntProp(iPad, Prop_Send, "m_bBuilding"));
-	bool bCarried = view_as<bool>(GetEntProp(iPad, Prop_Send, "m_bCarried"));
-	bool bPlacing = view_as<bool>(GetEntProp(iPad, Prop_Send, "m_bPlacing"));
-	bool bDisabled = view_as<bool>(GetEntProp(iPad, Prop_Send, "m_bDisabled"));
-	bool bSapped = view_as<bool>(GetEntProp(iPad, Prop_Send, "m_bHasSapper"));
-	
-	if (bBuilding && flConstructed < 1.0)
+	if (GetEntProp(iPad, Prop_Send, "m_bBuilding")
+		&& GetEntPropFloat(iPad, Prop_Send, "m_flPercentageConstructed") < 1.0)
 	{
 		if (TF2_GetBuildingState(iPad) != TELEPORTER_STATE_BUILDING)
 			TF2_SetBuildingState(iPad, TELEPORTER_STATE_BUILDING);
-		if (GetEntProp(iPad, Prop_Send, "m_iUpgradeLevel") != 3 && !bSapped)
+		if (GetEntProp(iPad, Prop_Send, "m_iUpgradeLevel") != 3 && !GetEntProp(iPad, Prop_Send, "m_bHasSapper"))
 		{
 			SetEntProp(iPad, Prop_Send, "m_iHighestUpgradeLevel", 3);
 			SetEntProp(iPad, Prop_Send, "m_iUpgradeLevel", 3);
@@ -631,9 +652,10 @@ void OnPadThink(int iPad)
 	
 	int iObjParti = EntRefToEntIndex(g_iObjectParticle[iPad]);
 	
-	if (bCarried || bPlacing || bDisabled)
+	if (GetEntProp(iPad, Prop_Send, "m_bCarried") || GetEntProp(iPad, Prop_Send, "m_bPlacing")
+		|| GetEntProp(iPad, Prop_Send, "m_bDisabled"))
 	{
-		if (bSapped)
+		if (GetEntProp(iPad, Prop_Send, "m_bHasSapper"))
 		{
 			if (GetEntProp(iPad, Prop_Send, "m_iUpgradeLevel") > 1)
 			{
@@ -646,41 +668,42 @@ void OnPadThink(int iPad)
 		return;
 	}
 	
-	float flNow = GetGameTime();
 	if (g_flPadRechargeEnd[iPad] > 0.0)
 	{
-		SetEntPropFloat(iPad, Prop_Send, "m_flRechargeTime", g_flPadRechargeEnd[iPad]);
-		if (flNow >= g_flPadRechargeEnd[iPad])
-		{
+		if (GetEntPropFloat(iPad, Prop_Send, "m_flRechargeTime") != g_flPadRechargeEnd[iPad])
+			SetEntPropFloat(iPad, Prop_Send, "m_flRechargeTime", g_flPadRechargeEnd[iPad]);
+		if (GetGameTime() >= g_flPadRechargeEnd[iPad])
 			g_flPadRechargeEnd[iPad] = 0.0;
-		}
 	}
 
-	if (TF2_GetBuildingState(iPad) > TELEPORTER_STATE_BUILDING && TF2_GetBuildingState(iPad) < TELEPORTER_STATE_UPGRADING)
+	int state = TF2_GetBuildingState(iPad);
+	if (state > TELEPORTER_STATE_BUILDING && state < TELEPORTER_STATE_UPGRADING)
 	{
-		if (TF2_GetBuildingState(iPad) != TELEPORTER_STATE_READY && GetEntPropFloat(iPad, Prop_Send, "m_flRechargeTime") <= GetGameTime())
+		if (state != TELEPORTER_STATE_READY && GetEntPropFloat(iPad, Prop_Send, "m_flRechargeTime") <= GetGameTime())
 		{
-			TF2_SetBuildingState(iPad, TELEPORTER_STATE_READY);	//Make sure the Pad always re-activates when it's supposed to.
-			
+			TF2_SetBuildingState(iPad, TELEPORTER_STATE_READY);
+			state = TELEPORTER_STATE_READY;
+
 			#if defined DEBUG
 			PrintToChatAll("%i Ready!", iPad);
 			#endif
 		}
-		if (TF2_GetBuildingState(iPad) == TELEPORTER_STATE_READY && IsValidEntity(iObjParti) && !GetEntProp(iObjParti, Prop_Send, "m_bActive"))
+		if (state == TELEPORTER_STATE_READY && IsValidEntity(iObjParti) && !GetEntProp(iObjParti, Prop_Send, "m_bActive"))
 			AcceptEntityInput(iObjParti, "Start");
 	}
-	
+
 	float flCooldown;
 	switch (g_iPadType[iPad])
 	{
 		case PadType_Boost:	flCooldown = cvarPads[BoostCooldown].FloatValue;
 		case PadType_Jump:	flCooldown = cvarPads[JumpCooldown].FloatValue;
 	}
-	SetEntPropFloat(iPad, Prop_Send, "m_flCurrentRechargeDuration", flCooldown);
-	
-	SetEntPropFloat(iPad, Prop_Send, "m_flYawToExit", GetEntPropFloat(iPad, Prop_Send, "m_flYawToExit") + 10.0);	//Make the arrow spin for fun, and to indicate its not a Teleporter (but mostly for fun)
-	if (GetEntPropFloat(iPad, Prop_Send, "m_flYawToExit") > 360.0)
-		SetEntPropFloat(iPad, Prop_Send, "m_flYawToExit", 0.0);
+	if (GetEntPropFloat(iPad, Prop_Send, "m_flCurrentRechargeDuration") != flCooldown)
+		SetEntPropFloat(iPad, Prop_Send, "m_flCurrentRechargeDuration", flCooldown);
+
+	// Keep the pad arrow spinning, including the original 360-degree frame.
+	float yaw = GetEntPropFloat(iPad, Prop_Send, "m_flYawToExit") + 10.0;
+	SetEntPropFloat(iPad, Prop_Send, "m_flYawToExit", yaw > 360.0 ? 0.0 : yaw);
 }
 
 public Action OnPadTouch(int iPad, int iToucher)
