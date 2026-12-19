@@ -94,11 +94,14 @@ public void TeamCriticals_RemovePerk(const int client, const RTDRemoveReason eRe
 public Action TeamCriticals_SetTargets(const int client)
 {
 	TFTeam eTeam = TF2_GetClientTeam(client);
+	float fPos[3], eyes[3];
+	GetClientAbsOrigin(client, fPos);
+	GetClientEyePosition(client, eyes);
 	float fRangeSquared = Cache[client].RangeSquared;
 
 	for (int i = 1; i <= MaxClients; ++i)
 	{
-		if (TeamCriticals_IsValidTarget(client, i, eTeam, fRangeSquared))
+		if (i != client && RtdAuraTarget(client, i, eTeam, fRangeSquared, fPos, eyes))
 		{
 			TeamCriticals_SetCritBoost(client, i);
 		}
@@ -118,8 +121,6 @@ public Action TeamCriticals_SetTargets(const int client)
 	float fEnd = Cache[client].Diameter;
 	float fLifetime = TICK_INTERVAL * 2; // always 2 rings
 
-	float fPos[3];
-	GetClientAbsOrigin(client, fPos);
 	fPos[2] += 20;
 
 	TE_SetupBeamRingPoint(fPos, fStart, fEnd, Materials.Laser, Materials.Halo, 0, 15, fLifetime, 5.0, GetRandomFloat(12.0, 18.0), iColor, 10, 0);
@@ -151,38 +152,6 @@ void TeamCriticals_UnsetCritBoost(int client, int iTarget)
 
 	Cache[client].Flags.Unset(iTarget);
 	Shared[iTarget].RemoveCritBoost(iTarget, view_as<CritBoost>(Cache[client].Boost));
-}
-
-bool TeamCriticals_IsValidTarget(int client, int iTarget, TFTeam eClientTeam, float fRangeSquared)
-{
-	if (client == iTarget)
-		return false;
-
-	if (!IsClientInGame(iTarget))
-		return false;
-
-	if (TF2_IsPlayerInCondition(iTarget, TFCond_Cloaked))
-		return false;
-
-	float fPos[3], fEndPos[3];
-	GetClientAbsOrigin(client, fPos);
-	GetClientAbsOrigin(iTarget, fEndPos);
-
-	if (GetVectorDistance(fPos, fEndPos, true) > fRangeSquared)
-		return false;
-
-	bool bDisguised = TF2_IsPlayerInCondition(iTarget, TFCond_Disguised);
-	bool bSameTeam = eClientTeam == TF2_GetClientTeam(iTarget);
-
-	// Do not give crits if:
-	// - our friendly Spy is disguised, or
-	// - an enemy Spy is NOT disguised.
-	// This does not account for being able to disguise as the same team.
-	if ((bDisguised && bSameTeam) || (!bDisguised && !bSameTeam))
-		return false;
-
-	// Most expensive call last
-	return CanEntitySeeTarget(client, iTarget);
 }
 
 void TeamCriticals_OnConditionRemoved(const int client, const TFCond eCondition)

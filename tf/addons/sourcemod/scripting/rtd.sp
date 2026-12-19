@@ -95,6 +95,7 @@ int g_iLastEntitySpawnTime = 0;
 bool g_bFreeRtdNoticeScheduled[MAXPLAYERS + 1];
 bool g_bRtdCooldownHudVisible[MAXPLAYERS + 1];
 Handle g_hRtdCooldownHudTimer;
+bool g_bRtdCooldownPending[MAXPLAYERS + 1];
 int g_iLastFireworkTime[MAXPLAYERS + 1];
 bool g_bPurchasedFirework[MAXPLAYERS + 1];
 ConVar g_cvFireworkOnly;
@@ -112,10 +113,10 @@ Handle g_hFwdOnRegOpen;
 #include "rtd/macros.sp"
 #include "rtd/storage/precached.sp"
 #include "rtd/storage/cache.sp"
-#include "rtd/storage/event_registrar.sp"
 #include "rtd/stocks.sp"
 #include "rtd/parsing.sp"
 #include "rtd/classes/perk.sp"
+#include "rtd/storage/event_registrar.sp"
 #include "rtd/classes/containers.sp"
 #include "rtd/classes/iterators.sp"
 #include "rtd/classes/rollers.sp"
@@ -291,6 +292,7 @@ public void OnMapEnd()
 	{
 		ClearRtdCooldownHud(client);
 		g_iLastFireworkTime[client] = 0;
+		g_bRtdCooldownPending[client] = false;
 		g_bPurchasedFirework[client] = false;
 	}
 }
@@ -301,6 +303,7 @@ public void OnClientPutInServer(int client)
 	g_bRtdCooldownHudVisible[client] = false;
 	g_hRollers.Reset(client);
 	g_iLastFireworkTime[client] = 0;
+	g_bRtdCooldownPending[client] = false;
 	g_bPurchasedFirework[client] = false;
 
 	if (g_hRollers.GetHud(client) == null)
@@ -322,45 +325,45 @@ public void OnClientDisconnect(int client)
 
 	g_hRollers.Reset(client);
 	g_iLastFireworkTime[client] = 0;
+	g_bRtdCooldownPending[client] = false;
 	g_bPurchasedFirework[client] = false;
 	UnhookFullRtdClient(client);
 }
 
 public Action Timer_RtdCooldownHud(Handle timer)
 {
-	bool fireworkCoolingDown;
+	int now = GetTime();
+	bool pending;
 	for (int client = 1; client <= MaxClients; client++)
 	{
-		if (IsClientInGame(client) && !IsFakeClient(client))
-		{
-			UpdateRtdCooldownHud(client);
-			fireworkCoolingDown |= g_iLastFireworkTime[client] + g_iCvarRollInterval > GetTime();
-		}
+		if (!g_bRtdCooldownPending[client])
+			continue;
+		g_bRtdCooldownPending[client] = IsClientInGame(client) && !IsFakeClient(client)
+			&& UpdateRtdCooldownHud(client, now);
+		pending |= g_bRtdCooldownPending[client];
 	}
-	if (g_bFireworkOnly && !fireworkCoolingDown)
-	{
-		g_hRtdCooldownHudTimer = null;
-		return Plugin_Stop;
-	}
+	if (pending)
+		return Plugin_Continue;
 
-	return Plugin_Continue;
+	g_hRtdCooldownHudTimer = null;
+	return Plugin_Stop;
 }
 
-void UpdateRtdCooldownHud(int client)
+bool UpdateRtdCooldownHud(int client, int now)
 {
 	if (!g_bFireworkOnly && g_hRollers.GetInRoll(client))
 	{
-		// The active perk duration owns this synchronized HUD channel while rolling.
+		// FinishPerkCooldown schedules the next HUD update.
 		g_bRtdCooldownHudVisible[client] = false;
-		return;
+		return false;
 	}
 
-	int remaining = g_bFireworkOnly ? 0 : g_hRollers.GetLastRollTime(client) + g_iCvarRollInterval - GetTime();
-	int fireworkRemaining = g_iLastFireworkTime[client] + g_iCvarRollInterval - GetTime();
+	int remaining = g_bFireworkOnly ? 0 : g_hRollers.GetLastRollTime(client) + g_iCvarRollInterval - now;
+	int fireworkRemaining = g_iLastFireworkTime[client] + g_iCvarRollInterval - now;
 	if (remaining <= 0 && fireworkRemaining <= 0)
 	{
 		ClearRtdCooldownHud(client);
-		return;
+		return false;
 	}
 
 	int team = GetClientTeam(client);
@@ -374,6 +377,7 @@ void UpdateRtdCooldownHud(int client)
 	else
 		ShowSyncHudText(client, g_hRollers.GetHud(client), "Firework cooldown: %d", fireworkRemaining);
 	g_bRtdCooldownHudVisible[client] = true;
+	return true;
 }
 
 void ClearRtdCooldownHud(int client)
@@ -686,7 +690,7 @@ bool PurchaseFirework(int payer, int target, int cost)
 		Firework_ApplyPerk(target, firework);
 		PrintToRoller(target, firework, -1);
 		PrintToNonRollers(target, firework, -1);
-		EnsureRtdCooldownHudTimer();
+		WatchRtdCooldown(target);
 	}
 	else
 	{
@@ -944,6 +948,7 @@ public Action Command_Reload(int client, int args)
 	{
 		Events.Cleanup();
 		Events.Init();
+		PrecachePerkSounds();
 		InitPerks();
 		Forward_OnRegOpen();
 	}
@@ -1267,13 +1272,13 @@ public Action Event_Resupply(Handle hEvent, const char[] sEventName, bool bDontB
 
 public Action Event_PlayerHurt(Handle hEvent, const char[] sEventName, bool bDontBroadcast)
 {
-	int iVictim = GetClientOfUserId(GetEventInt(hEvent, "userid"));
 	int iAttacker = GetClientOfUserId(GetEventInt(hEvent, "attacker"));
-	int iDamage = GetEventInt(hEvent, "damageamount");
-	int iRemainingHealth = GetEventInt(hEvent, "health");
-
-	if (1 <= iVictim <= MaxClients && 1 <= iAttacker <= MaxClients)
-		Events.PlayerAttacked(iAttacker, iVictim, iDamage, iRemainingHealth);
+	if (1 <= iAttacker <= MaxClients && Events.WantsDamage(iAttacker))
+	{
+		int iVictim = GetClientOfUserId(GetEventInt(hEvent, "userid"));
+		if (1 <= iVictim <= MaxClients)
+			Events.PlayerAttacked(iAttacker, iVictim, GetEventInt(hEvent, "damageamount"), GetEventInt(hEvent, "health"));
+	}
 
 	return Plugin_Continue;
 }
@@ -1451,58 +1456,50 @@ bool ParseEffects()
 
 void ParseCustomEffects()
 {
+	// Runtime startup and config reload precache only the selected mode.
 	if (!g_bCustomConfigFound)
-	{
-		PrecachePerkSounds();
 		return;
-	}
 
 	int iPerksCustomized = g_hPerkContainer.ParseCustomFile(g_sCustomConfigPath);
 
 	if (g_iCvarLogging & view_as<int>(LogFlag_System))
 		LogMessage("Customized %d perk%s", iPerksCustomized, iPerksCustomized == 1 ? "" : "s");
-
-	PrecachePerkSounds();
 }
 
 void PrecachePerkSounds()
 {
-	char sBuffer[64];
-	PerkIter iter = new PerkContainerIter(-1);
-
-	while ((++iter).Perk())
+	char sample[64];
+	int count = g_PerksById.Length;
+	for (int i = 0; i < count; i++)
 	{
-		iter.Perk().GetSound(sBuffer, 64);
-		PrecacheSound(sBuffer);
+		g_PerksById.Get(i).GetSound(sample, sizeof(sample));
+		if (sample[0])
+			PrecacheSound(sample);
 	}
-
-	delete iter;
 }
 
 void InitPerks()
 {
-	PerkIter iter = new PerkContainerIter(-1);
+	int count = g_PerksById.Length;
+	for (int i = 0; i < count; i++)
+		g_PerksById.Get(i).InitInternal();
 
-	while ((++iter).Perk())
-	{
-		iter.Perk().InitInternal();
-	}
-
-	delete iter;
+	// Bind subscriptions that apply even when the client has no active roll.
+	for (int client = 0; client <= MaxClients; client++)
+		Events.Bind(client, null);
 }
 
 void ParseDisabledPerks()
 {
-	PerkIter iter = new PerkContainerIter(-1);
-
-	while ((++iter).Perk())
+	if (g_PerksById == null)
+		return;
+	Perk firework = g_hPerkContainer.Get("firework");
+	int count = g_PerksById.Length;
+	for (int i = 0; i < count; i++)
 	{
-		char token[32];
-		iter.Perk().GetToken(token, sizeof(token));
-		iter.Perk().Enabled = !g_bFireworkOnly || StrEqual(token, "firework");
+		Perk entry = g_PerksById.Get(i);
+		entry.Enabled = !g_bFireworkOnly || entry == firework;
 	}
-
-	delete iter;
 
 	char sDisabledPre[255], sDisabled[255];
 	GetConVarString(g_hCvarDisabledPerks, sDisabledPre, sizeof(sDisabledPre));
@@ -1574,6 +1571,7 @@ void FinishPerkCooldown(int client)
 		g_iLastFireworkTime[client] = GetTime();
 	else
 		g_hRollers.SetLastRollTime(client, GetTime());
+	WatchRtdCooldown(client);
 	g_bPurchasedFirework[client] = false;
 }
 
@@ -1895,54 +1893,24 @@ Perk RollPerk(const int client=0, const int iRollFlags=ROLLFLAG_NONE, const char
 {
 	if (g_bFireworkOnly)
 		return null;
-	bool bFilter = strlen(sFilter) > 0;
-	Perk perk = null;
-	PerkList candidates = g_hPerkContainer.FindPerks(sFilter);
-	PerkList list = new PerkList();
-	PerkIter iter = new PerkListIter(candidates, -1);
-
-#if defined DEBUG
-	PrintToServer("Perk pool for %N<%d>:", client, client);
-#endif
-
-	if (bFilter)
+	// Unfiltered rolls already have an ordered, ID-indexed catalog. Keep
+	// uniform selection and a single random draw over eligible entries.
+	bool filtered = sFilter[0] != 0;
+	PerkList candidates = filtered ? g_hPerkContainer.FindPerks(sFilter) : g_PerksById;
+	int count = candidates.Length;
+	Perk[] eligible = new Perk[count + 1];
+	int matches;
+	bool good = !filtered && GoodRoll(client);
+	for (int i = 0; i < count; i++)
 	{
-		while ((perk = (++iter).Perk()))
-			if (perk.IsAptForSetupOf(client, iRollFlags))
-			{
-				list.Push(perk);
-
-#if defined DEBUG
-				char sName[64];
-				perk.GetName(sName, sizeof(sName));
-				PrintToServer("> %s", sName);
-#endif
-			}
+		Perk perk = candidates.Get(i);
+		if (filtered ? perk.IsAptForSetupOf(client, iRollFlags)
+		             : (perk.Good == good && perk.IsAptFor(client, iRollFlags)))
+			eligible[matches++] = perk;
 	}
-	else
-	{
-		bool bBeGood = GoodRoll(client);
-
-		while ((perk = (++iter).Perk()))
-			if (perk.Good == bBeGood && perk.IsAptFor(client, iRollFlags))
-			{
-				list.Push(perk);
-
-#if defined DEBUG
-				char sName[64];
-				perk.GetName(sName, sizeof(sName));
-				PrintToServer("> %s", sName);
-#endif
-			}
-	}
-
-	delete iter;
-	delete candidates;
-
-	perk = list.GetRandom();
-	delete list;
-
-	return perk;
+	if (filtered)
+		delete candidates;
+	return matches ? eligible[GetRandomInt(0, matches - 1)] : null;
 }
 
 void ApplyPerk(const int client, Perk perk, const int iPerkTime=-1, bool purchasedFirework=false)
@@ -2009,7 +1977,8 @@ void ManagePerk(const int client, const Perk perk, const bool bEnable, const RTD
 	{
 		perk.IncrementActiveCount(client);
 
-		g_iActiveEntitySpawnedSubscribers += iSubscribesToEntitySpawned;
+		if (iSubscribesToEntitySpawned && ++g_iActiveEntitySpawnedSubscribers == 1)
+			UpdateRtdBridge();
 	}
 	else
 	{
@@ -2018,7 +1987,8 @@ void ManagePerk(const int client, const Perk perk, const bool bEnable, const RTD
 
 		RemovedPerk(client, reason, sReason);
 
-		g_iActiveEntitySpawnedSubscribers -= iSubscribesToEntitySpawned;
+		if (iSubscribesToEntitySpawned && --g_iActiveEntitySpawnedSubscribers == 0)
+			UpdateRtdBridge();
 	}
 }
 

@@ -470,21 +470,19 @@ bool Frozen_OnSound(const int client, const char[] sSound)
 
 void Frozen_TransferWearables(const int client, const int iStatue)
 {
-	char sClassname[12];
-	for (int iEnt = MaxClients + 1; iEnt < GetMaxEntities(); ++iEnt)
+	// The original 12-byte classname buffer matched the tf_wearable prefix.
+	// Advance before removing the current entity.
+	int ent = FindEntityByClassname(-1, "tf_wearable*");
+	while (ent != -1)
 	{
-		if (!IsValidEntity(iEnt))
-			continue;
-
-		GetEntityClassname(iEnt, sClassname, sizeof(sClassname));
-		if (!StrEqual(sClassname, "tf_wearable"))
-			continue;
-
-		if (GetEntPropEnt(iEnt, Prop_Send, "moveparent") != client)
-			continue;
-
-		Frozen_DuplicateAndAttachWearable(iEnt, iStatue);
-		RemoveEntity(iEnt); // remove original wearable to lower entity count
+		int next = FindEntityByClassname(ent, "tf_wearable*");
+		if (ent > MaxClients && ent < GetMaxEntities() && IsValidEdict(ent)
+			&& GetEntPropEnt(ent, Prop_Send, "moveparent") == client)
+		{
+			Frozen_DuplicateAndAttachWearable(ent, iStatue);
+			RemoveEntity(ent);
+		}
+		ent = next;
 	}
 }
 
@@ -652,10 +650,10 @@ void Frozen_Set(int client, int iValue)
 			Frozen_SetEntityAlpha(iWeapon, iValue);
 	}
 
-	char sClass[24];
-	for (int i = MaxClients+1; i < GetMaxEntities(); ++i)
-		if (IsCorrectWearable(client, i, sClass, sizeof(sClass)))
-			Frozen_SetEntityAlpha(i, iValue);
+	bool powerups;
+	int ent = -1;
+	while ((ent = NextOwnedWearable(client, ent, powerups)) != -1)
+		Frozen_SetEntityAlpha(ent, iValue);
 }
 
 void Frozen_GetIceTransformCorrected(int client, float fPos[3], float fAng[3])

@@ -152,34 +152,7 @@ void Invisibility_Blink(const int client)
 
 void Invisibility_Set(const int client, const int iValue)
 {
-	if(GetEntityRenderMode(client) == RENDER_NORMAL)
-		SetEntityRenderMode(client, RENDER_TRANSCOLOR);
-
-	SetEntityAlpha(client, iValue);
-
-	for (int i = 0; i < 5; ++i)
-	{
-		int iWeapon = GetPlayerWeaponSlot(client, i);
-		if (iWeapon <= MaxClients || !IsValidEntity(iWeapon))
-			continue;
-
-		if (GetEntityRenderMode(iWeapon) == RENDER_NORMAL)
-			SetEntityRenderMode(iWeapon, RENDER_TRANSCOLOR);
-
-		SetEntityAlpha(iWeapon, iValue);
-	}
-
-	char sClass[24];
-	for (int i = MaxClients + 1; i < GetMaxEntities(); ++i)
-	{
-		if (!IsCorrectWearable(client, i, sClass, sizeof(sClass)))
-			continue;
-
-		if (GetEntityRenderMode(i) == RENDER_NORMAL)
-			SetEntityRenderMode(i, RENDER_TRANSCOLOR);
-
-		SetEntityAlpha(i, iValue);
-	}
+	SetClientAlpha(client, iValue, false);
 }
 
 public void Invisibility_SetOverlay(const int client)
@@ -195,21 +168,6 @@ public void Invisibility_UnsetOverlay(const int client)
 public void Invisibility_OnResupply(const int client)
 {
 	Invisibility_Set(client, Cache[client].Alpha);
-}
-
-stock bool IsCorrectWearable(const int client, const int iEnt, char[] sClass, const int iBufferSize)
-{
-	if (!IsValidEntity(iEnt))
-		return false;
-
-	GetEdictClassname(iEnt, sClass, iBufferSize);
-	if (StrContains(sClass, "tf_wearable", false) < 0 && StrContains(sClass, "tf_powerup", false) < 0)
-		return false;
-
-	if (GetEntPropEnt(iEnt, Prop_Send, "m_hOwnerEntity") != client)
-		return false;
-
-	return true;
 }
 
 #undef SOUND_PING

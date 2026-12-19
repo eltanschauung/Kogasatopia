@@ -87,6 +87,8 @@ methodmap Rollers < ArrayList
 	public void SetPerk(int client, Perk val)
 	{
 		this.Set(client, val != null ? val.Id : -1, 4);
+		if (g_bFullRuntimeActive)
+			Events.Bind(client, val);
 	}
 
 	public Handle GetTimer(int client)

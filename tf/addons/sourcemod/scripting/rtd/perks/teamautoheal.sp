@@ -93,11 +93,14 @@ public void TeamAutoheal_RemovePerk(const int client, const RTDRemoveReason eRem
 Action TeamAutoheal_TeamTick(const int client)
 {
 	TFTeam eTeam = view_as<TFTeam>(Cache[client].Team);
+	float fClientPos[3], eyes[3];
+	GetClientAbsOrigin(client, fClientPos);
+	GetClientEyePosition(client, eyes);
 	float fRangeSquared = Cache[client].RangeSquared;
 
 	for (int i = 1; i <= MaxClients; ++i)
 	{
-		if (TeamAutoHeal_IsValidTarget(client, i, eTeam, fRangeSquared))
+		if (RtdAuraTarget(client, i, eTeam, fRangeSquared, fClientPos, eyes))
 		{
 			TeamAutoheal_Tick(client, i);
 		}
@@ -108,8 +111,6 @@ Action TeamAutoheal_TeamTick(const int client)
 		}
 	}
 
-	float fClientPos[3];
-	GetClientAbsOrigin(client, fClientPos);
 	fClientPos[2] += 60.0; // roughly player center
 
 	float fPos[3], fDir[2];
@@ -154,35 +155,6 @@ void TeamAutoheal_Tick(const int client, const int iTarget)
 
 		Cache[client].Healing.Unset(iTarget);
 	}
-}
-
-bool TeamAutoHeal_IsValidTarget(int client, int iTarget, TFTeam eClientTeam, float fRangeSquared)
-{
-	if (!IsClientInGame(iTarget))
-		return false;
-
-	if (TF2_IsPlayerInCondition(iTarget, TFCond_Cloaked))
-		return false;
-
-	float fPos[3], fEndPos[3];
-	GetClientAbsOrigin(client, fPos);
-	GetClientAbsOrigin(iTarget, fEndPos);
-
-	if (GetVectorDistance(fPos, fEndPos, true) > fRangeSquared)
-		return false;
-
-	bool bDisguised = TF2_IsPlayerInCondition(iTarget, TFCond_Disguised);
-	bool bSameTeam = eClientTeam == TF2_GetClientTeam(iTarget);
-
-	// Do not heal if:
-	// - our friendly Spy is disguised, or
-	// - an enemy Spy is NOT disguised.
-	// This does not account for being able to disguise as the same team.
-	if ((bDisguised && bSameTeam) || (!bDisguised && !bSameTeam))
-		return false;
-
-	// Most expensive call last
-	return CanEntitySeeTarget(client, iTarget);
 }
 
 #undef SOUND_HEALING

@@ -41,36 +41,32 @@ methodmap PerkList < ArrayList
 
 
 // helper array which maps perk IDs to tokens
-ArrayList g_hPerkTokenMapper = null;
+// The container owns the handles. Keep the insertion order for numeric IDs;
+// token queries still use the StringMap.
+PerkList g_PerksById = null;
 
 methodmap PerkContainer < StringMap
 {
 	public PerkContainer()
 	{
-		g_hPerkTokenMapper = new ArrayList(32);
+		g_PerksById = new PerkList();
 		return view_as<PerkContainer>(new StringMap());
 	}
 
 	public void DisposePerks()
 	{
-		Perk perk = null;
-		char sToken[32];
-
-		int i = g_hPerkTokenMapper.Length;
+		int i = g_PerksById.Length;
 		while (--i >= 0)
-		{
-			g_hPerkTokenMapper.GetString(i, sToken, 32);
-			this.GetValue(sToken, perk);
-			perk.Dispose();
-		}
+			g_PerksById.Get(i).Dispose();
 
 		this.Clear();
-		g_hPerkTokenMapper.Clear();
+		g_PerksById.Clear();
 	}
 
 	public void Dispose()
 	{
 		this.DisposePerks();
+		delete g_PerksById;
 		delete this;
 	}
 
@@ -93,7 +89,7 @@ methodmap PerkContainer < StringMap
 		}
 
 		this.SetValue(sToken, perk);
-		int iId = g_hPerkTokenMapper.PushString(sToken);
+		int iId = g_PerksById.Push(perk);
 
 		perk.Id = iId;
 		return iId;
@@ -101,15 +97,13 @@ methodmap PerkContainer < StringMap
 
 	public Perk GetFromIdEx(int iId)
 	{
-		char sToken[32];
-		g_hPerkTokenMapper.GetString(iId, sToken, 32);
-		return this.Get(sToken);
+		return g_PerksById.Get(iId);
 	}
 
 	public Perk GetFromId(int iId)
 	{
-		// checks if bigger first because iterator uses it
-		if (iId >= g_hPerkTokenMapper.Length || iId < 0)
+		// Negative IDs represent empty slots and the initial iterator position.
+		if (iId < 0 || iId >= g_PerksById.Length)
 			return null;
 
 		Perk perk = this.GetFromIdEx(iId);
@@ -278,7 +272,7 @@ methodmap PerkContainer < StringMap
 	{
 		PerkList list = new PerkList();
 
-		for (int i = 0; i < g_hPerkTokenMapper.Length; ++i)
+		for (int i = 0; i < g_PerksById.Length; ++i)
 			list.Push(this.GetFromIdEx(i));
 
 		return list;
@@ -310,7 +304,7 @@ methodmap PerkContainer < StringMap
 		PerkList list = new PerkList();
 
 		Perk perk = null;
-		int iLen = g_hPerkTokenMapper.Length;
+		int iLen = g_PerksById.Length;
 		int i = 0;
 
 		if (include == null)

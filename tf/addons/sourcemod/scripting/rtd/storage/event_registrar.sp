@@ -30,75 +30,126 @@ enum SubscriptionType
 	SubscriptionType_Any,
 }
 
-enum SubscriptionTypePerk
+// Only compiled-in perks can register these handlers. Bind on perk changes
+// so the event path needs no handle lookups, DataPack reads or cancelled calls.
+// A bit per listener preserves initialization order and supports multiple
+// subscribers per perk, including listeners for non-rollers.
+enum struct RtdListeners
 {
-	SubscriptionTypeRoller_Current, // clients who are using the perk
-	SubscriptionTypeRoller_Latest, // clients either are using or is the last perk they used
+	int count;
+	int everyone;
+	Perk owners[32];
+	Function callbacks[32];
+	int masks[MAXPLAYERS + 1];
+
+	void Clear()
+	{
+		this.count = 0;
+		this.everyone = 0;
+		for (int i = 0; i <= MAXPLAYERS; i++)
+			this.masks[i] = 0;
+	}
+
+	void Add(Perk perk, Function callback, SubscriptionType scope = SubscriptionType_Roller)
+	{
+		if (this.count >= sizeof(this.owners))
+			SetFailState("Too many built-in RTD handlers for one event");
+		int index = this.count++;
+		this.owners[index] = perk;
+		this.callbacks[index] = callback;
+		if (scope == SubscriptionType_Any)
+			this.everyone |= 1 << index;
+	}
+
+	void Bind(int client, Perk perk)
+	{
+		int mask = this.everyone;
+		if (perk != null)
+			for (int i = 0; i < this.count; i++)
+				if (this.owners[i] == perk)
+					mask |= 1 << i;
+		this.masks[client] = mask;
+	}
 }
 
 enum struct EventRegistrar
 {
-	ArrayList _OnEntitySpawned;
-	ArrayList _OnConditionAdded;
-	ArrayList _OnConditionRemoved;
-	ArrayList _OnPlayerAttacked;
-	ArrayList _OnPlayerDied;
-	ArrayList _OnPlayerDisconnected;
-	ArrayList _OnAttackCritCheck;
-	ArrayList _OnPlayerRunCmd;
-	ArrayList _OnUberchargeDeployed;
-	ArrayList _OnResupply;
-	ArrayList _OnVoice;
-	ArrayList _OnSound;
+	RtdListeners _onConditionAdded;
+	RtdListeners _onConditionRemoved;
+	RtdListeners _onPlayerAttacked;
+	RtdListeners _onPlayerDied;
+	RtdListeners _onPlayerDisconnected;
+	RtdListeners _onAttackCritCheck;
+	RtdListeners _onPlayerRunCmd;
+	RtdListeners _onUberchargeDeployed;
+	RtdListeners _onResupply;
+	RtdListeners _onVoice;
+	RtdListeners _onSound;
 
+	ArrayList _OnEntitySpawned;
 	ArrayList _OnEntitySpawnedSubscribers;
+	StringMap _classMasks;
 
 	void Init()
 	{
 		this._OnEntitySpawned = new ArrayList();
-		this._OnConditionAdded = new ArrayList();
-		this._OnConditionRemoved = new ArrayList();
-		this._OnPlayerAttacked = new ArrayList();
-		this._OnPlayerDied = new ArrayList();
-		this._OnPlayerDisconnected = new ArrayList();
-		this._OnAttackCritCheck = new ArrayList();
-		this._OnPlayerRunCmd = new ArrayList();
-		this._OnUberchargeDeployed = new ArrayList();
-		this._OnResupply = new ArrayList();
-		this._OnVoice = new ArrayList();
-		this._OnSound = new ArrayList();
-
 		this._OnEntitySpawnedSubscribers = new ArrayList();
+		this._classMasks = new StringMap();
+	}
+
+	void Bind(int client, Perk perk)
+	{
+		bool hadInput = this.WantsInput(client);
+		this._onConditionAdded.Bind(client, perk);
+		this._onConditionRemoved.Bind(client, perk);
+		this._onPlayerAttacked.Bind(client, perk);
+		this._onPlayerDied.Bind(client, perk);
+		this._onPlayerDisconnected.Bind(client, perk);
+		this._onAttackCritCheck.Bind(client, perk);
+		this._onPlayerRunCmd.Bind(client, perk);
+		this._onUberchargeDeployed.Bind(client, perk);
+		this._onResupply.Bind(client, perk);
+		this._onVoice.Bind(client, perk);
+		this._onSound.Bind(client, perk);
+		if (hadInput != this.WantsInput(client))
+			UpdateRtdBridge(client);
+	}
+
+	bool WantsInput(int client)
+	{
+		return this._onPlayerRunCmd.masks[client] != 0;
+	}
+
+	bool WantsDamage(int client)
+	{
+		return this._onPlayerAttacked.masks[client] != 0;
 	}
 
 	void Cleanup()
 	{
-		this._CleanupCallbackArray(this._OnEntitySpawned);
-		this._CleanupCallbackArray(this._OnConditionAdded);
-		this._CleanupCallbackArray(this._OnConditionRemoved);
-		this._CleanupCallbackArray(this._OnPlayerAttacked);
-		this._CleanupCallbackArray(this._OnPlayerDied);
-		this._CleanupCallbackArray(this._OnPlayerDisconnected);
-		this._CleanupCallbackArray(this._OnAttackCritCheck);
-		this._CleanupCallbackArray(this._OnPlayerRunCmd);
-		this._CleanupCallbackArray(this._OnUberchargeDeployed);
-		this._CleanupCallbackArray(this._OnResupply);
-		this._CleanupCallbackArray(this._OnVoice);
-		this._CleanupCallbackArray(this._OnSound);
-
+		this._onConditionAdded.Clear();
+		this._onConditionRemoved.Clear();
+		this._onPlayerAttacked.Clear();
+		this._onPlayerDied.Clear();
+		this._onPlayerDisconnected.Clear();
+		this._onAttackCritCheck.Clear();
+		this._onPlayerRunCmd.Clear();
+		this._onUberchargeDeployed.Clear();
+		this._onResupply.Clear();
+		this._onVoice.Clear();
+		this._onSound.Clear();
+		for (int i = 0; i < this._OnEntitySpawned.Length; i++)
+			CloseHandle(view_as<DataPack>(this._OnEntitySpawned.Get(i)));
+		delete this._OnEntitySpawned;
 		delete this._OnEntitySpawnedSubscribers;
-	}
-
-	void _CleanupCallbackArray(ArrayList& list)
-	{
-		for (int i = 0; i < list.Length; ++i)
-			CloseHandle(view_as<DataPack>(list.Get(i)));
-
-		delete list;
+		delete this._classMasks;
 	}
 
 	void OnEntitySpawned(const Perk perk, EREntitySpawned hSpawned, EREntityClassnameFilter hFilter, EREntityOwnerRetriever hOwner)
 	{
+		if (this._OnEntitySpawned.Length >= 32)
+			SetFailState("Too many built-in RTD entity handlers");
+		this._classMasks.Clear();
 		DataPack hData = new DataPack();
 		hData.WriteFunction(hFilter);
 		hData.WriteFunction(hOwner);
@@ -118,96 +169,87 @@ enum struct EventRegistrar
 		return false;
 	}
 
-	bool ClassnameHasSubscribers(const char[] sClassname)
+	// All built-in class filters depend on the classname alone. Cache both
+	// hits and misses for this configuration, bounding custom map entries.
+	int ClassMask(const char[] classname)
 	{
-		for (int i = 0; i < this._OnEntitySpawned.Length; ++i)
+		int mask;
+		if (this._classMasks.GetValue(classname, mask))
+			return mask;
+
+		int count = this._OnEntitySpawned.Length;
+		for (int i = 0; i < count; ++i)
 		{
-			DataPack hData = this._OnEntitySpawned.Get(i);
-			hData.Reset();
-
-			Call_StartFunction(INVALID_HANDLE, hData.ReadFunction());
-			Call_PushString(sClassname);
-
-			bool bFilter;
-			Call_Finish(bFilter);
-
-			if (bFilter)
-				return true;
+			DataPack data = this._OnEntitySpawned.Get(i);
+			data.Reset();
+			Call_StartFunction(INVALID_HANDLE, data.ReadFunction());
+			Call_PushString(classname);
+			bool matched;
+			Call_Finish(matched);
+			if (matched)
+				mask |= 1 << i;
 		}
+		if (this._classMasks.Size >= 256)
+			this._classMasks.Clear();
+		this._classMasks.SetValue(classname, mask);
+		return mask;
+	}
 
-		return false;
+	bool ClassnameHasSubscribers(const char[] classname)
+	{
+		return this.ClassMask(classname) != 0;
 	}
 
 	void EntitySpawned(const int iEntity)
 	{
-		char sClassname[64];
-		GetEntityClassname(iEntity, sClassname, sizeof(sClassname));
-
-		for (int i = 0; i < this._OnEntitySpawned.Length; ++i)
+		char classname[64];
+		GetEntityClassname(iEntity, classname, sizeof(classname));
+		int mask = this.ClassMask(classname);
+		Function lastOwner = INVALID_FUNCTION;
+		int client;
+		for (int i = 0; mask; ++i, mask >>>= 1)
 		{
-			DataPack hData = this._OnEntitySpawned.Get(i);
-			hData.Reset();
-
-			Call_StartFunction(INVALID_HANDLE, hData.ReadFunction());
-			Call_PushString(sClassname);
-
-			bool bFilter;
-			Call_Finish(bFilter);
-
-			if (!bFilter)
+			if (!(mask & 1))
 				continue;
 
-			Call_StartFunction(INVALID_HANDLE, hData.ReadFunction());
-			Call_PushCell(iEntity);
+			DataPack data = this._OnEntitySpawned.Get(i);
+			data.Reset();
+			data.ReadFunction(); // matched class filter
+			Function owner = data.ReadFunction();
+			if (lastOwner != owner)
+			{
+				Call_StartFunction(INVALID_HANDLE, owner);
+				Call_PushCell(iEntity);
+				Call_Finish(client);
+				lastOwner = owner;
+			}
 
-			int client;
-			Call_Finish(client);
-
-			if (!(1 <= client <= MaxClients && IsClientInGame(client)))
-				continue;
-
-			// EntitySpawned registered only for clients in a perk, but this is triggered after the
-			// perk ends because of the 0.1 delay. The recent check ensures we get all the entities.
-			if (!IsRecentPerk(client, hData.ReadCell()))
-				continue;
-
-			Call_StartFunction(INVALID_HANDLE, hData.ReadFunction());
-			Call_PushCell(client);
-			Call_PushCell(iEntity);
-			Call_Finish();
+			Perk perk = data.ReadCell();
+			if (1 <= client <= MaxClients && IsClientInGame(client) && IsRecentPerk(client, perk))
+			{
+				Call_StartFunction(INVALID_HANDLE, data.ReadFunction());
+				Call_PushCell(client);
+				Call_PushCell(iEntity);
+				Call_Finish();
+				// A handler may transfer ownership or spawn other entities.
+				lastOwner = INVALID_FUNCTION;
+			}
 		}
 	}
 
 	void OnConditionAdded(const Perk perk, ERConditionChange hCallback, const SubscriptionType eSubType=SubscriptionType_Roller)
 	{
-		DataPack hData = new DataPack();
-		hData.WriteFunction(hCallback);
-		hData.WriteCell(eSubType);
-		hData.WriteCell(perk);
-
-		this._OnConditionAdded.Push(hData);
+		this._onConditionAdded.Add(perk, hCallback, eSubType);
 	}
 
 	void ConditionAdded(const int client, const TFCond eCondition)
 	{
-		Perk clientPerk = g_hRollers.GetPerk(client);
-		
-		for (int i = 0; i < this._OnConditionAdded.Length; ++i)
+		int mask = this._onConditionAdded.masks[client];
+		for (int i = 0; mask; ++i, mask >>>= 1)
 		{
-			DataPack hData = this._OnConditionAdded.Get(i);
-			hData.Reset();
-
-			Call_StartFunction(INVALID_HANDLE, hData.ReadFunction());
-
-			if (view_as<SubscriptionType>(hData.ReadCell()) == SubscriptionType_Roller)
-			{
-				if (clientPerk != hData.ReadCell())
-				{
-					Call_Cancel();
-					continue;
-				}
-			}
-
+			if (!(mask & 1))
+				continue;
+			Call_StartFunction(INVALID_HANDLE, this._onConditionAdded.callbacks[i]);
 			Call_PushCell(client);
 			Call_PushCell(eCondition);
 			Call_Finish();
@@ -216,34 +258,17 @@ enum struct EventRegistrar
 
 	void OnConditionRemoved(const Perk perk, ERConditionChange hCallback, const SubscriptionType eSubType=SubscriptionType_Roller)
 	{
-		DataPack hData = new DataPack();
-		hData.WriteFunction(hCallback);
-		hData.WriteCell(eSubType);
-		hData.WriteCell(perk);
-
-		this._OnConditionRemoved.Push(hData);
+		this._onConditionRemoved.Add(perk, hCallback, eSubType);
 	}
 
 	void ConditionRemoved(const int client, const TFCond eCondition)
 	{
-		Perk clientPerk = g_hRollers.GetPerk(client);
-		
-		for (int i = 0; i < this._OnConditionRemoved.Length; ++i)
+		int mask = this._onConditionRemoved.masks[client];
+		for (int i = 0; mask; ++i, mask >>>= 1)
 		{
-			DataPack hData = this._OnConditionRemoved.Get(i);
-			hData.Reset();
-
-			Call_StartFunction(INVALID_HANDLE, hData.ReadFunction());
-
-			if (view_as<SubscriptionType>(hData.ReadCell()) == SubscriptionType_Roller)
-			{
-				if (clientPerk != hData.ReadCell())
-				{
-					Call_Cancel();
-					continue;
-				}
-			}
-
+			if (!(mask & 1))
+				continue;
+			Call_StartFunction(INVALID_HANDLE, this._onConditionRemoved.callbacks[i]);
 			Call_PushCell(client);
 			Call_PushCell(eCondition);
 			Call_Finish();
@@ -252,28 +277,17 @@ enum struct EventRegistrar
 
 	void OnPlayerAttacked(const Perk perk, ERPlayerAttacked hCallback)
 	{
-		DataPack hData = new DataPack();
-		hData.WriteCell(perk);
-		hData.WriteFunction(hCallback);
-
-		this._OnPlayerAttacked.Push(hData);
+		this._onPlayerAttacked.Add(perk, hCallback);
 	}
 
 	void PlayerAttacked(const int client, const int iVictim, const int iDamage, const int iRemainingHealth)
 	{
-		Perk perk = g_hRollers.GetPerk(client);
-		if (perk == null)
-			return;
-		
-		for (int i = 0; i < this._OnPlayerAttacked.Length; ++i)
+		int mask = this._onPlayerAttacked.masks[client];
+		for (int i = 0; mask; ++i, mask >>>= 1)
 		{
-			DataPack hData = this._OnPlayerAttacked.Get(i);
-			hData.Reset();
-
-			if (perk != hData.ReadCell())
+			if (!(mask & 1))
 				continue;
-
-			Call_StartFunction(INVALID_HANDLE, hData.ReadFunction());
+			Call_StartFunction(INVALID_HANDLE, this._onPlayerAttacked.callbacks[i]);
 			Call_PushCell(client);
 			Call_PushCell(iVictim);
 			Call_PushCell(iDamage);
@@ -284,34 +298,17 @@ enum struct EventRegistrar
 
 	void OnPlayerDied(const Perk perk, ERPlayer hCallback, const SubscriptionType eSubType=SubscriptionType_Roller)
 	{
-		DataPack hData = new DataPack();
-		hData.WriteFunction(hCallback);
-		hData.WriteCell(eSubType);
-		hData.WriteCell(perk);
-
-		this._OnPlayerDied.Push(hData);
+		this._onPlayerDied.Add(perk, hCallback, eSubType);
 	}
 
 	void PlayerDied(const int client)
 	{
-		Perk clientPerk = g_hRollers.GetPerk(client);
-		
-		for (int i = 0; i < this._OnPlayerDied.Length; ++i)
+		int mask = this._onPlayerDied.masks[client];
+		for (int i = 0; mask; ++i, mask >>>= 1)
 		{
-			DataPack hData = this._OnPlayerDied.Get(i);
-			hData.Reset();
-
-			Call_StartFunction(INVALID_HANDLE, hData.ReadFunction());
-
-			if (view_as<SubscriptionType>(hData.ReadCell()) == SubscriptionType_Roller)
-			{
-				if (clientPerk != hData.ReadCell())
-				{
-					Call_Cancel();
-					continue;
-				}
-			}
-
+			if (!(mask & 1))
+				continue;
+			Call_StartFunction(INVALID_HANDLE, this._onPlayerDied.callbacks[i]);
 			Call_PushCell(client);
 			Call_Finish();
 		}
@@ -319,34 +316,17 @@ enum struct EventRegistrar
 
 	void OnPlayerDisconnected(const Perk perk, ERPlayer hCallback, const SubscriptionType eSubType=SubscriptionType_Roller)
 	{
-		DataPack hData = new DataPack();
-		hData.WriteFunction(hCallback);
-		hData.WriteCell(eSubType);
-		hData.WriteCell(perk);
-
-		this._OnPlayerDisconnected.Push(hData);
+		this._onPlayerDisconnected.Add(perk, hCallback, eSubType);
 	}
 
 	void PlayerDisconnected(const int client)
 	{
-		Perk clientPerk = g_hRollers.GetPerk(client);
-		
-		for (int i = 0; i < this._OnPlayerDisconnected.Length; ++i)
+		int mask = this._onPlayerDisconnected.masks[client];
+		for (int i = 0; mask; ++i, mask >>>= 1)
 		{
-			DataPack hData = this._OnPlayerDisconnected.Get(i);
-			hData.Reset();
-
-			Call_StartFunction(INVALID_HANDLE, hData.ReadFunction());
-
-			if (view_as<SubscriptionType>(hData.ReadCell()) == SubscriptionType_Roller)
-			{
-				if (clientPerk != hData.ReadCell())
-				{
-					Call_Cancel();
-					continue;
-				}
-			}
-
+			if (!(mask & 1))
+				continue;
+			Call_StartFunction(INVALID_HANDLE, this._onPlayerDisconnected.callbacks[i]);
 			Call_PushCell(client);
 			Call_Finish();
 		}
@@ -354,36 +334,18 @@ enum struct EventRegistrar
 
 	void OnAttackCritCheck(const Perk perk, ERAttackCritCheck hCallback, const SubscriptionType eSubType=SubscriptionType_Roller)
 	{
-		DataPack hData = new DataPack();
-		hData.WriteFunction(hCallback);
-		hData.WriteCell(eSubType);
-		hData.WriteCell(perk);
-
-		this._OnAttackCritCheck.Push(hData);
+		this._onAttackCritCheck.Add(perk, hCallback, eSubType);
 	}
 
 	bool AttackCritCheck(const int client, const int iWeapon)
 	{
-		Perk clientPerk = g_hRollers.GetPerk(client);
-
 		bool bShouldCrit = false;
-
-		for (int i = 0; i < this._OnAttackCritCheck.Length; ++i)
+		int mask = this._onAttackCritCheck.masks[client];
+		for (int i = 0; mask; ++i, mask >>>= 1)
 		{
-			DataPack hData = this._OnAttackCritCheck.Get(i);
-			hData.Reset();
-
-			Call_StartFunction(INVALID_HANDLE, hData.ReadFunction());
-
-			if (view_as<SubscriptionType>(hData.ReadCell()) == SubscriptionType_Roller)
-			{
-				if (clientPerk != hData.ReadCell())
-				{
-					Call_Cancel();
-					continue;
-				}
-			}
-
+			if (!(mask & 1))
+				continue;
+			Call_StartFunction(INVALID_HANDLE, this._onAttackCritCheck.callbacks[i]);
 			Call_PushCell(client);
 			Call_PushCell(iWeapon);
 
@@ -398,39 +360,25 @@ enum struct EventRegistrar
 
 	void OnPlayerRunCmd(const Perk perk, ERPlayerRunCmd hCallback)
 	{
-		DataPack hData = new DataPack();
-		hData.WriteCell(perk);
-		hData.WriteFunction(hCallback);
-
-		this._OnPlayerRunCmd.Push(hData);
+		this._onPlayerRunCmd.Add(perk, hCallback);
 	}
 
 	bool PlayerRunCmd(const int client, int& iButtons, float fVel[3], float fAng[3])
 	{
-		Perk perk = g_hRollers.GetPerk(client);
-		if (perk == null)
-			return false;
-
-		for (int i = 0; i < this._OnPlayerRunCmd.Length; ++i)
+		int mask = this._onPlayerRunCmd.masks[client];
+		for (int i = 0; mask; ++i, mask >>>= 1)
 		{
-			DataPack hData = this._OnPlayerRunCmd.Get(i);
-			hData.Reset();
-
-			if (perk != hData.ReadCell())
+			if (!(mask & 1))
 				continue;
-
-			Call_StartFunction(INVALID_HANDLE, hData.ReadFunction());
+			Call_StartFunction(INVALID_HANDLE, this._onPlayerRunCmd.callbacks[i]);
 			Call_PushCell(client);
 			Call_PushCellRef(iButtons);
 			Call_PushArrayEx(fVel, sizeof(fVel), SM_PARAM_COPYBACK);
-			Call_PushArrayEx(fAng, sizeof(fVel), SM_PARAM_COPYBACK);
+			Call_PushArrayEx(fAng, sizeof(fAng), SM_PARAM_COPYBACK);
 
 			bool bResult;
 			Call_Finish(bResult);
 
-			// We can return right away, `Events.OnPlayerRunCmd()` does not support subscribing to
-			// non-roller players (it shouldn't, calls could get a bit too expensive), this is run
-			// for a single player and every player will only ever have a single perk active.
 			if (bResult)
 				return true;
 		}
@@ -440,28 +388,17 @@ enum struct EventRegistrar
 
 	void OnUberchargeDeployed(const Perk perk, ERUberchargeDeployed hCallback)
 	{
-		DataPack hData = new DataPack();
-		hData.WriteCell(perk);
-		hData.WriteFunction(hCallback);
-
-		this._OnUberchargeDeployed.Push(hData);
+		this._onUberchargeDeployed.Add(perk, hCallback);
 	}
 
 	void UberchargeDeployed(const int client, const int iTarget)
 	{
-		Perk perk = g_hRollers.GetPerk(client);
-		if (perk == null)
-			return;
-
-		for (int i = 0; i < this._OnUberchargeDeployed.Length; ++i)
+		int mask = this._onUberchargeDeployed.masks[client];
+		for (int i = 0; mask; ++i, mask >>>= 1)
 		{
-			DataPack hData = this._OnUberchargeDeployed.Get(i);
-			hData.Reset();
-
-			if (perk != hData.ReadCell())
+			if (!(mask & 1))
 				continue;
-
-			Call_StartFunction(INVALID_HANDLE, hData.ReadFunction());
+			Call_StartFunction(INVALID_HANDLE, this._onUberchargeDeployed.callbacks[i]);
 			Call_PushCell(client);
 			Call_PushCell(iTarget);
 			Call_Finish();
@@ -470,34 +407,17 @@ enum struct EventRegistrar
 
 	void OnResupply(const Perk perk, ERPlayer hCallback, const SubscriptionType eSubType=SubscriptionType_Roller)
 	{
-		DataPack hData = new DataPack();
-		hData.WriteFunction(hCallback);
-		hData.WriteCell(eSubType);
-		hData.WriteCell(perk);
-
-		this._OnResupply.Push(hData);
+		this._onResupply.Add(perk, hCallback, eSubType);
 	}
 
 	void Resupply(const int client)
 	{
-		Perk clientPerk = g_hRollers.GetPerk(client);
-
-		for (int i = 0; i < this._OnResupply.Length; ++i)
+		int mask = this._onResupply.masks[client];
+		for (int i = 0; mask; ++i, mask >>>= 1)
 		{
-			DataPack hData = this._OnResupply.Get(i);
-			hData.Reset();
-
-			Call_StartFunction(INVALID_HANDLE, hData.ReadFunction());
-
-			if (view_as<SubscriptionType>(hData.ReadCell()) == SubscriptionType_Roller)
-			{
-				if (clientPerk != hData.ReadCell())
-				{
-					Call_Cancel();
-					continue;
-				}
-			}
-
+			if (!(mask & 1))
+				continue;
+			Call_StartFunction(INVALID_HANDLE, this._onResupply.callbacks[i]);
 			Call_PushCell(client);
 			Call_Finish();
 		}
@@ -505,28 +425,17 @@ enum struct EventRegistrar
 
 	void OnVoice(const Perk perk, ERPlayer hCallback)
 	{
-		DataPack hData = new DataPack();
-		hData.WriteCell(perk);
-		hData.WriteFunction(hCallback);
-
-		this._OnVoice.Push(hData);
+		this._onVoice.Add(perk, hCallback);
 	}
 
 	void Voice(const int client)
 	{
-		Perk perk = g_hRollers.GetPerk(client);
-		if (perk == null)
-			return;
-
-		for (int i = 0; i < this._OnVoice.Length; ++i)
+		int mask = this._onVoice.masks[client];
+		for (int i = 0; mask; ++i, mask >>>= 1)
 		{
-			DataPack hData = this._OnVoice.Get(i);
-			hData.Reset();
-
-			if (perk != hData.ReadCell())
+			if (!(mask & 1))
 				continue;
-
-			Call_StartFunction(INVALID_HANDLE, hData.ReadFunction());
+			Call_StartFunction(INVALID_HANDLE, this._onVoice.callbacks[i]);
 			Call_PushCell(client);
 			Call_Finish();
 		}
@@ -534,30 +443,18 @@ enum struct EventRegistrar
 
 	void OnSound(const Perk perk, ERSound hCallback)
 	{
-		DataPack hData = new DataPack();
-		hData.WriteCell(perk);
-		hData.WriteFunction(hCallback);
-
-		this._OnSound.Push(hData);
+		this._onSound.Add(perk, hCallback);
 	}
 
 	bool Sound(const int client, const char[] sClassname)
 	{
-		Perk perk = g_hRollers.GetPerk(client);
-		if (perk == null)
-			return true;
-
 		bool bAllow = true;
-
-		for (int i = 0; i < this._OnSound.Length; ++i)
+		int mask = this._onSound.masks[client];
+		for (int i = 0; mask; ++i, mask >>>= 1)
 		{
-			DataPack hData = this._OnSound.Get(i);
-			hData.Reset();
-
-			if (perk != hData.ReadCell())
+			if (!(mask & 1))
 				continue;
-
-			Call_StartFunction(INVALID_HANDLE, hData.ReadFunction());
+			Call_StartFunction(INVALID_HANDLE, this._onSound.callbacks[i]);
 			Call_PushCell(client);
 			Call_PushString(sClassname);
 

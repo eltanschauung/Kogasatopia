@@ -279,6 +279,14 @@ public void ConVarChange_Perks(Handle hCvar, const char[] sOld, const char[] sNe
 	else if (hCvar == g_hCvarRollInterval)
 	{
 		g_iCvarRollInterval = StringToInt(sNew);
+		// A longer interval can revive an expired cooldown.
+		if (g_hRollers != null && g_iCvarRollInterval > StringToInt(sOld))
+		{
+			int cutoff = GetTime() - g_iCvarRollInterval;
+			for (int client = 1; client <= MaxClients; ++client)
+				if (g_iLastFireworkTime[client] > cutoff || (!g_bFireworkOnly && g_hRollers.GetLastRollTime(client) > cutoff))
+					WatchRtdCooldown(client);
+		}
 	}
 	else if (hCvar == g_hCvarDisabledPerks)
 	{

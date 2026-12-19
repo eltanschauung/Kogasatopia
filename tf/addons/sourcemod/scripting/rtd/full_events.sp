@@ -9,6 +9,9 @@
 native Handle RTD2_GetRuntimeOwner();
 
 Handle g_Core;
+bool g_Input[MAXPLAYERS + 1];
+bool g_Entities;
+bool g_Homing;
 Function g_Frame = INVALID_FUNCTION;
 Function g_Entity = INVALID_FUNCTION;
 Function g_ConditionAdded = INVALID_FUNCTION;
@@ -47,10 +50,36 @@ public void OnPluginStart()
 	g_ConditionRemoved = Bind("RTD_Full_ConditionRemoved");
 	g_RunCmd = Bind("RTD_Full_PlayerRunCmd");
 	g_Critical = Bind("RTD_Full_AttackCritical");
+
+	Function interest = GetFunctionByName(g_Core, "RTD_Full_Interest");
+	for (int client = 0; client <= MaxClients; client++)
+	{
+		int flags = 3; // Backward compatible with older cores.
+		if (interest != INVALID_FUNCTION)
+		{
+			Call_StartFunction(g_Core, interest);
+			Call_PushCell(client);
+			Call_Finish(flags);
+		}
+		RTD_SetInterest(client, flags);
+	}
+}
+
+public void RTD_SetInterest(int client, int flags)
+{
+	if (client == 0)
+	{
+		g_Entities = (flags & 1) != 0;
+		g_Homing = (flags & 2) != 0;
+	}
+	else
+		g_Input[client] = (flags & 1) != 0;
 }
 
 public void OnGameFrame()
 {
+	if (!g_Homing)
+		return;
 	Call_StartFunction(g_Core, g_Frame);
 	Call_Finish();
 }
@@ -58,7 +87,7 @@ public void OnGameFrame()
 public void OnEntityCreated(int entity, const char[] classname)
 {
 	// SDKHooks may send entity creation during this plugin's startup catch-up.
-	if (g_Entity == INVALID_FUNCTION || g_Core == null)
+	if (!g_Entities || g_Entity == INVALID_FUNCTION || g_Core == null)
 		return;
 	Call_StartFunction(g_Core, g_Entity);
 	Call_PushCell(entity);
@@ -87,6 +116,8 @@ public void TF2_OnConditionRemoved(int client, TFCond condition)
 public Action OnPlayerRunCmd(int client, int &buttons, int &impulse,
 	float velocity[3], float angles[3], int &weapon)
 {
+	if (!g_Input[client])
+		return Plugin_Continue;
 	Action result = Plugin_Continue;
 	Call_StartFunction(g_Core, g_RunCmd);
 	Call_PushCell(client);

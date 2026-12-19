@@ -77,7 +77,7 @@ void Blind_UpdateAnnotations(const int client, const bool bForceDisable=false)
 	for (int i = 1; i <= MaxClients; ++i)
 	{
 		bool bSet = Cache[client].Flags.Test(i);
-		bool bShouldSet = Blind_IsValidTarget(client, i, iOtherTeam) && !bForceDisable;
+		bool bShouldSet = !bForceDisable && Blind_IsValidTarget(client, i, iOtherTeam);
 
 		if (!bSet && bShouldSet)
 		{

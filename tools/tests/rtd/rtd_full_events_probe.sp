@@ -20,7 +20,7 @@ public Plugin myinfo =
 
 public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int length)
 {
-    CreateNative("RTD2_GetRuntimeOwner", GetOwner);
+    CreateNative("RTDProbe_GetRuntimeOwner", GetOwner);
     return APLRes_Success;
 }
 
@@ -42,6 +42,7 @@ public void OnPluginStart()
 }
 
 public bool RTD_Full_IsEnabled() { return true; }
+public int RTD_Full_Interest(int client) { return 0; }
 public void RTD_Full_GameFrame() { g_Frames++; }
 public void RTD_Full_EntityCreated(int entity, const char[] classname)
 {
@@ -62,7 +63,7 @@ public Action RTD_Full_PlayerRunCmd(int client, int &buttons, int &impulse,
     float velocity[3], float angles[3], int &weapon)
 {
     // Never change a real player's command, even if the engine calls us.
-    if (client != 0)
+    if (client != 1 || IsClientConnected(client))
         return Plugin_Continue;
     buttons |= 512;
     impulse = 27;
@@ -81,11 +82,22 @@ public Action RTD_Full_AttackCritical(int client, int weapon, char[] name, bool 
 
 public Action TestBridge(int client, int args)
 {
+    if (GetClientCount(false))
+        return Plugin_Handled;
+    g_Added = g_Removed = 0;
     g_Checks = 0;
     g_Failures = 0;
     ServerCommand("sm plugins load " ... TEST_BRIDGE);
     CreateTimer(0.2, TestLoadedBridge);
     return Plugin_Handled;
+}
+
+void SetInterest(Handle bridge, int client, int flags)
+{
+    Call_StartFunction(bridge, GetFunctionByName(bridge, "RTD_SetInterest"));
+    Call_PushCell(client);
+    Call_PushCell(flags);
+    Call_Finish();
 }
 
 public Action TestLoadedBridge(Handle timer)
@@ -100,8 +112,18 @@ public Action TestLoadedBridge(Handle timer)
     int before = g_Frames;
     Call_StartFunction(bridge, GetFunctionByName(bridge, "OnGameFrame"));
     Call_Finish();
+    Check(g_Frames == before);
+    SetInterest(bridge, 0, 2);
+    Call_StartFunction(bridge, GetFunctionByName(bridge, "OnGameFrame"));
+    Call_Finish();
     Check(g_Frames == before + 1);
     before = g_Entities;
+    Call_StartFunction(bridge, GetFunctionByName(bridge, "OnEntityCreated"));
+    Call_PushCell(0);
+    Call_PushString("probe_dummy");
+    Call_Finish();
+    Check(g_Entities == before);
+    SetInterest(bridge, 0, 1);
     Call_StartFunction(bridge, GetFunctionByName(bridge, "OnEntityCreated"));
     Call_PushCell(0);
     Call_PushString("probe_dummy");
@@ -123,7 +145,17 @@ public Action TestLoadedBridge(Handle timer)
     float angles[3] = {4.0, 5.0, 6.0};
     Action result;
     Call_StartFunction(bridge, GetFunctionByName(bridge, "OnPlayerRunCmd"));
-    Call_PushCell(0);
+    Call_PushCell(1);
+    Call_PushCellRef(buttons);
+    Call_PushCellRef(impulse);
+    Call_PushArrayEx(velocity, 3, SM_PARAM_COPYBACK);
+    Call_PushArrayEx(angles, 3, SM_PARAM_COPYBACK);
+    Call_PushCellRef(weapon);
+    Call_Finish(result);
+    Check(result == Plugin_Continue && buttons == 5 && velocity[2] == 3.0);
+    SetInterest(bridge, 1, 1);
+    Call_StartFunction(bridge, GetFunctionByName(bridge, "OnPlayerRunCmd"));
+    Call_PushCell(1);
     Call_PushCellRef(buttons);
     Call_PushCellRef(impulse);
     Call_PushArrayEx(velocity, 3, SM_PARAM_COPYBACK);

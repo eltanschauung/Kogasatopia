@@ -101,7 +101,7 @@ public Action InfiniteAmmo_ResupplyAmmo(const int client)
 	return Plugin_Continue;
 }
 
-#define NoReload Int[0]
-#define Weapon Int[1]
-#define Clip Int[2]
-#define Ammo Int[3]
+#undef NoReload
+#undef Weapon
+#undef Clip
+#undef Ammo

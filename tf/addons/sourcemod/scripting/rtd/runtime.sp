@@ -29,8 +29,11 @@ bool ReplyIfFullRtdDisabled(int client)
 	return true;
 }
 
-void EnsureRtdCooldownHudTimer()
+void WatchRtdCooldown(int client)
 {
+	if (!g_bFullRuntimeActive && !g_bFireworkOnly)
+		return;
+	g_bRtdCooldownPending[client] = true;
 	if (g_hRtdCooldownHudTimer == null)
 		g_hRtdCooldownHudTimer = CreateTimer(1.0, Timer_RtdCooldownHud, _, TIMER_REPEAT);
 }
@@ -77,7 +80,6 @@ void StartFullRtdRuntime()
 	PrecachePerkSounds();
 	Events.Init();
 	InitPerks();
-	EnsureRtdCooldownHudTimer();
 	for (int client = 1; client <= MaxClients; client++)
 		if (IsClientInGame(client))
 			HookFullRtdClient(client);
@@ -136,4 +138,34 @@ void StopFullRtdRuntime(RTDRemoveReason reason)
 public bool RTD_Full_IsEnabled()
 {
 	return g_bFullRuntimeActive && !g_bFireworkOnly;
+}
+
+// The bridge requests an initial snapshot on load. Push updates only when the
+// first/last projectile, spawn subscriber or input listener changes.
+public int RTD_Full_Interest(int client)
+{
+	if (!g_bFullRuntimeActive)
+		return 0;
+	if (client > 0)
+		return Events.WantsInput(client) ? 1 : 0;
+
+	return (g_iActiveEntitySpawnedSubscribers > 0 ? 1 : 0)
+		| (g_hHoming != null && g_hHoming.Length > 0 ? 2 : 0);
+}
+
+void UpdateRtdBridge(int client = 0)
+{
+	if (!g_bFullRuntimeActive)
+		return;
+	Handle bridge = FindPluginByFile(RTD_FULL_EVENTS_PLUGIN);
+	if (bridge == null || GetPluginStatus(bridge) != Plugin_Running)
+		return;
+	Function update = GetFunctionByName(bridge, "RTD_SetInterest");
+	if (update == INVALID_FUNCTION)
+		return;
+	int interest = RTD_Full_Interest(client);
+	Call_StartFunction(bridge, update);
+	Call_PushCell(client);
+	Call_PushCell(interest);
+	Call_Finish();
 }

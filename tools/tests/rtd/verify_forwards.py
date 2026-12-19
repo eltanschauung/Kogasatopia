@@ -27,6 +27,8 @@ def public_names(path):
 core, bridge = map(public_names, sys.argv[1:3])
 assert not (core & AUTOMATIC), "Core still exports automatic full-RTD hooks"
 assert AUTOMATIC <= bridge, "Bridge missing an automatic callback"
+assert "RTD_Full_Interest" in core
+assert "RTD_SetInterest" in bridge
 assert "RTD_Full_GameFrame" in core
 assert "RTD_Full_PlayerRunCmd" in core
 print("Compiled hook ownership: PASS (6 automatic forwards isolated; none in rtd.smx)")

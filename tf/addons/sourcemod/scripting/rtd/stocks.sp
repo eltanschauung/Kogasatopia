@@ -72,7 +72,7 @@
 * - SetClientAlpha
 *
 * LOADOUT
-* - IsWearable
+* - NextOwnedWearable
 * - DisarmWeapons
 * - SwitchSlot
 * - ForceSwitchSlot
@@ -126,7 +126,6 @@
 * - Homing_OnGameFrame
 * - Homing_Think
 * - Homing_IsValidTarget
-* - Homing_FindTarget
 * - Homing_TurnToTarget
 * - Homing_AptClass
 */
@@ -221,6 +220,7 @@ bool Stocks_Sound(int client, const char[] sSound)
 public Action Event_Homing_RoundStart(Handle hEvent, const char[] sName, bool bDontBroadcast)
 {
 	g_hHoming.Clear();
+	UpdateRtdBridge();
 	return Plugin_Continue;
 }
 
@@ -642,6 +642,29 @@ stock bool CanEntitySeeTarget(int iEnt, int iTarget)
 		GetEntPropVector(iTarget, Prop_Send, "m_vecOrigin", fEnd);
 	}
 
+	return RtdClearSight(iEnt, fStart, fEnd);
+}
+
+// Team criticals excludes the roller at its call site. Preserve the original
+// disguised enemy and friendly-spy rules shared with team autoheal.
+stock bool RtdAuraTarget(int client, int target, TFTeam team, float rangeSquared, const float origin[3], const float eyes[3])
+{
+	if (!IsClientInGame(target))
+		return false;
+	float pos[3];
+	GetClientAbsOrigin(target, pos);
+	if (GetVectorDistance(origin, pos, true) > rangeSquared || TF2_IsPlayerInCondition(target, TFCond_Cloaked))
+		return false;
+	bool disguised = TF2_IsPlayerInCondition(target, TFCond_Disguised);
+	bool sameTeam = team == TF2_GetClientTeam(target);
+	if (disguised == sameTeam)
+		return false;
+	GetClientEyePosition(target, pos);
+	return RtdClearSight(client, eyes, pos);
+}
+
+stock bool RtdClearSight(int iEnt, const float fStart[3], const float fEnd[3])
+{
 	Handle hTrace = TR_TraceRayFilterEx(fStart, fEnd, MASK_SOLID, RayType_EndPoint, TraceFilterIgnorePlayersAndSelf, iEnt);
 	bool bResult = hTrace != INVALID_HANDLE && !TR_DidHit(hTrace);
 
@@ -709,7 +732,7 @@ stock void SetEntityAlpha(int iEnt, int iVal)
 	SetEntData(iEnt, GetEntSendPropOffs(iEnt, "m_clrRender") + 3, iVal, 1, true);
 }
 
-stock void SetClientAlpha(int client, int iVal)
+stock void SetClientAlpha(int client, int iVal, bool broad = true)
 {
 	SetEntityAlpha(client, iVal);
 
@@ -721,37 +744,38 @@ stock void SetClientAlpha(int client, int iVal)
 			SetEntityAlpha(iWeapon, iVal);
 	}
 
-	for (int i = MaxClients + 1; i < GetMaxEntities(); ++i)
-		if (IsWearable(i, client))
-			SetEntityAlpha(i, iVal);
+	bool powerups;
+	int ent = -1;
+	while ((ent = NextOwnedWearable(client, ent, powerups, broad)) != -1)
+		SetEntityAlpha(ent, iVal);
 }
-
 
 /*
 * LOADOUT
 */
 
-stock bool IsWearable(int iEnt, int iOwner)
+// Let the engine traverse classnames. Owner and parent can change on
+// resupply, so never cache entity indices between calls. Mercs Die Twice
+// historically includes the broader tf_wear* and tf_powe* families.
+stock int NextOwnedWearable(int client, int ent, bool &powerups, bool broad = false)
 {
-	if (!IsValidEntity(iEnt))
-		return false;
-
-	char sClass[24];
-	GetEntityClassname(iEnt, sClass, 24);
-
-	if (strlen(sClass) < 7)
-		return false;
-
-	if (strncmp(sClass, "tf_", 3) != 0)
-		return false;
-
-	if (strncmp(sClass[3], "wear", 4) != 0 && strncmp(sClass[3], "powe", 4) != 0)
-		return false;
-
-	if (GetEntPropEnt(iEnt, Prop_Send, "m_hOwnerEntity") != iOwner)
-		return false;
-
-	return true;
+	if (!powerups)
+	{
+		while ((ent = broad ? FindEntityByClassname(ent, "tf_wear*") : FindEntityByClassname(ent, "tf_wearable*")) != -1)
+		{
+			if (ent > MaxClients && ent < GetMaxEntities() && IsValidEdict(ent)
+				&& GetEntPropEnt(ent, Prop_Send, "m_hOwnerEntity") == client)
+				return ent;
+		}
+		powerups = true;
+	}
+	while ((ent = broad ? FindEntityByClassname(ent, "tf_powe*") : FindEntityByClassname(ent, "tf_powerup*")) != -1)
+	{
+		if (ent > MaxClients && ent < GetMaxEntities() && IsValidEdict(ent)
+			&& GetEntPropEnt(ent, Prop_Send, "m_hOwnerEntity") == client)
+			return ent;
+	}
+	return -1;
 }
 
 stock void DisarmWeapons(int client, bool bDisarm)
@@ -1392,7 +1416,8 @@ stock void Homing_Push(int iProjectile, int iFlags=HOMING_ENEMIES, const int iSh
 	iData[0] = EntIndexToEntRef(iProjectile);
 	iData[2] = iFlags;
 	iData[3] = iSharpness;
-	g_hHoming.PushArray(iData);
+	if (g_hHoming.PushArray(iData) == 0)
+		UpdateRtdBridge();
 }
 
 stock void Homing_OnGameFrame()
@@ -1413,34 +1438,60 @@ stock void Homing_OnGameFrame()
 
 		if (iProjectile > MaxClients)
 		{
-			Homing_Think(iProjectile, iData[0], i, iData[1], iData[2], iData[3]);
+			Homing_Think(iProjectile, i, iData[1], iData[2], iData[3]);
 		}
 		else
 		{
 			g_hHoming.Erase(i);
 		}
 	}
+	if (g_hHoming.Length == 0)
+		UpdateRtdBridge();
 }
 
-stock void Homing_Think(int iProjectile, int iRefProjectile, int iArrayIndex, int iCurrentTarget, int iFlags, int iSharpness)
+stock void Homing_Think(int projectile, int index, int target, int flags, int sharpness)
 {
-	if (!Homing_IsValidTarget(iCurrentTarget, iProjectile, iFlags))
+	// Read these per projectile, never across ticks (airblasts change ownership).
+	int team = GetEntProp(projectile, Prop_Send, "m_iTeamNum");
+	int owner = (flags & HOMING_SELF_ORIG) ? GetLauncher(projectile) : GetEntPropEnt(projectile, Prop_Send, "m_hOwnerEntity");
+	float origin[3], eyes[3];
+	GetEntPropVector(projectile, Prop_Send, "m_vecOrigin", origin);
+
+	if (Homing_IsValidTarget(target, team, owner, flags))
 	{
-		Homing_FindTarget(iProjectile, iRefProjectile, iArrayIndex, iFlags, iSharpness);
+		GetClientEyePosition(target, eyes);
+		if (RtdClearSight(projectile, origin, eyes))
+		{
+			Homing_TurnToClient(target, projectile, sharpness);
+			return;
+		}
 	}
-	else
+
+	int best;
+	float closest = 9999999999.0;
+	for (int i = 1; i <= MaxClients; ++i)
 	{
-		Homing_TurnToClient(iCurrentTarget, iProjectile, iSharpness);
+		if (i == target || !Homing_IsValidTarget(i, team, owner, flags))
+			continue;
+
+		GetClientEyePosition(i, eyes);
+		float distance = GetVectorDistance(origin, eyes, true);
+		// Ties favor the later slot. An occluded candidate never sets the bound.
+		if (distance > closest || !RtdClearSight(projectile, origin, eyes))
+			continue;
+		best = i;
+		closest = distance;
 	}
+	if (best != target)
+		g_hHoming.Set(index, best, 1);
+	if (best)
+		Homing_TurnToClient(best, projectile, sharpness);
 }
 
-stock bool Homing_IsValidTarget(int client, int iProjectile, int iFlags)
+stock bool Homing_IsValidTarget(int client, int iTeam, int iOwner, int iFlags)
 {
 	if (!IsValidClient(client) || !IsPlayerAlive(client))
 		return false;
-
-	int iTeam = GetEntProp(iProjectile, Prop_Send, "m_iTeamNum");
-	int iOwner = (iFlags & HOMING_SELF_ORIG) ? GetLauncher(iProjectile) : GetEntPropEnt(iProjectile, Prop_Send, "m_hOwnerEntity");
 
 	if(iOwner == client)
 	{
@@ -1467,43 +1518,7 @@ stock bool Homing_IsValidTarget(int client, int iProjectile, int iFlags)
 	if (TF2_IsPlayerInCondition(client, TFCond_Disguised) && GetEntProp(client, Prop_Send, "m_nDisguiseTeam") == iTeam)
 		return false;
 
-	if (IsPlayerFriendly(client))
-		return false;
-
-	return CanEntitySeeTarget(iProjectile, client);
-}
-
-stock void Homing_FindTarget(int iProjectile, int iRefProjectile, int iArrayIndex, int iFlags, int iSharpness)
-{
-	float fPos[3], fPosOther[3];
-	GetEntPropVector(iProjectile, Prop_Send, "m_vecOrigin", fPos);
-
-	int iBestTarget = 0;
-	float fBestDist = 9999999999.0;
-
-	for (int i = 1; i <= MaxClients; ++i)
-	{
-		if (!Homing_IsValidTarget(i, iProjectile, iFlags))
-			continue;
-
-		GetClientEyePosition(i, fPosOther);
-		float fDistance = GetVectorDistance(fPos, fPosOther, true);
-		if (fDistance > fBestDist)
-			continue;
-
-		iBestTarget = i;
-		fBestDist = fDistance;
-	}
-
-	int iData[4];
-	iData[0] = iRefProjectile;
-	iData[1] = iBestTarget;
-	iData[2] = iFlags;
-	iData[3] = iSharpness;
-	g_hHoming.SetArray(iArrayIndex, iData);
-
-	if (iBestTarget)
-		Homing_TurnToClient(iBestTarget, iProjectile, iSharpness);
+	return !IsPlayerFriendly(client);
 }
 
 stock void Homing_TurnToClient(int client, int iProjectile, int iSharpness)
@@ -1522,7 +1537,7 @@ stock void Homing_TurnToTarget(float fTargetPos[3], int iProjectile, int iSharpn
 	float fSpeedInit = GetVectorLength(fInitialVelocity);
 	float fSpeedBase = fSpeedInit * HOMING_SPEED_MULTIPLIER;
 
-	fTargetPos[2] += 30 + Pow(GetVectorDistance(fTargetPos, fRocketPos), 2.0) / 10000;
+	fTargetPos[2] += 30 + GetVectorDistance(fTargetPos, fRocketPos, true) / 10000;
 
 	if (iSharpness > 0)
 		Homing_SmoothTurn(fTargetPos, fRocketPos, iProjectile, iSharpness);
