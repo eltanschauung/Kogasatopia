@@ -545,14 +545,14 @@ bool CanPlaySaySoundToClient(int client, const char[] groupName, float &emitVolu
     return CanHearResolvedGroup(client, group, forced, emitVolume);
 }
 
-static bool EmitSaySoundToClient(int client, const char[] soundPath, float emitVolume)
+static bool EmitSaySoundToClient(int client, const char[] soundPath, const BankClip clip, float emitVolume)
 {
-    if (emitVolume <= 0.0)
+    if (emitVolume <= 0.0) return false;
+    if (clip.duration > 0)
     {
-        return false;
+        PlayBankClip(client, clip, emitVolume);
+        return true;
     }
-
-    if (FindCharInString(soundPath, '@') != -1) return PlayBank(client, soundPath, emitVolume);
     EmitSoundToClient(client, soundPath, client, SNDCHAN_AUTO, SNDLEVEL_NORMAL, SND_NOFLAGS, emitVolume, SNDPITCH_NORMAL);
     return true;
 }
@@ -560,17 +560,21 @@ static bool EmitSaySoundToClient(int client, const char[] soundPath, float emitV
 bool PlaySaySoundToTarget(int client, const char[] soundPath, const char[] groupName, bool forcePlayback = false,
     int excludeA = 0, int excludeB = 0)
 {
+    // Keep the descriptor local to this broadcast. Volume and eligibility
+    // are still resolved separately for each listener.
+    BankClip clip;
+    if (FindCharInString(soundPath, '@') != -1 && !ParseBankClip(soundPath, clip)) return false;
     char group[MAX_GROUP_NAME];
     bool forced = ResolvePlaybackGroup(groupName, group, sizeof(group), forcePlayback);
     float volume;
     if (client != 0)
-        return CanHearResolvedGroup(client, group, forced, volume) && EmitSaySoundToClient(client, soundPath, volume);
+        return CanHearResolvedGroup(client, group, forced, volume) && EmitSaySoundToClient(client, soundPath, clip, volume);
 
     bool played;
     for (int i = 1; i <= MaxClients; i++)
     {
         if (i != excludeA && i != excludeB && CanHearResolvedGroup(i, group, forced, volume)
-            && EmitSaySoundToClient(i, soundPath, volume))
+            && EmitSaySoundToClient(i, soundPath, clip, volume))
             played = true;
     }
     return played;

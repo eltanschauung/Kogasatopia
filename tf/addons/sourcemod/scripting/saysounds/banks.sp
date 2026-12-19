@@ -5,6 +5,15 @@
 static float deadline[MAXPLAYERS+1][BANK_SLOTS];
 static char activeBank[MAXPLAYERS+1][BANK_SLOTS][PLATFORM_MAX_PATH];
 static int pendingBanks;
+static float nextBankStop;
+
+enum struct BankClip
+{
+    char file[PLATFORM_MAX_PATH];
+    int start;
+    int duration;
+    float percent;
+}
 
 bool ParseBank(const char[] spec, char[] file, int size, int &start, int &duration, float &percent = 100.0)
 {
@@ -74,22 +83,49 @@ void ClearBanks(int client = 0)
             for (int i=0; i<BANK_SLOTS; i++) StopBank(c, i, !client);
 }
 
+// Replacing or clearing a voice can leave an early wakeup. A new clip
+// can only move the next check earlier, so a stop is never delayed.
+static void ScheduleBankStop(float when)
+{
+    if (nextBankStop == 0.0 || when < nextBankStop) nextBankStop = when;
+}
+
 public void OnGameFrame()
 {
     if (!pendingBanks) return;
     float now = GetGameTime();
+    if (now < nextBankStop) return;
+
+    nextBankStop = 0.0;
     for (int c=1; c<=MaxClients; c++)
+    {
         for (int i=0; i<BANK_SLOTS; i++)
-            if (deadline[c][i] > 0.0 && now >= deadline[c][i]) StopBank(c, i, true);
+        {
+            float end = deadline[c][i];
+            if (end <= 0.0) continue;
+            if (now >= end) StopBank(c, i, true);
+            else ScheduleBankStop(end);
+        }
+    }
+}
+
+bool ParseBankClip(const char[] spec, BankClip clip)
+{
+    return ParseBank(spec, clip.file, sizeof(clip.file), clip.start, clip.duration, clip.percent);
 }
 
 bool PlayBank(int client, const char[] spec, float volume)
 {
-    char file[PLATFORM_MAX_PATH];
-    int start, duration;
-    float percent;
-    if (!ParseBank(spec, file, sizeof(file), start, duration, percent)) return false;
-    volume *= percent / 100.0;
+    BankClip clip;
+    if (!ParseBankClip(spec, clip)) return false;
+    PlayBankClip(client, clip, volume);
+    return true;
+}
+
+void PlayBankClip(int client, const BankClip clip, float volume)
+{
+    volume *= clip.percent / 100.0;
+    int start = clip.start;
     int slot = SelectBankSlot(client);
     // A new emission on an occupied pair replaces its previous clip. Do not
     // queue a separate stop that could arrive after the replacement.
@@ -97,9 +133,10 @@ bool PlayBank(int client, const char[] spec, float volume)
     float now = GetGameTime();
     float when = start ? now-start/1000.0 : 0.0;
     if (start && when == 0.0) when = 0.001;
-    strcopy(activeBank[client][slot], PLATFORM_MAX_PATH, file);
-    deadline[client][slot] = now + duration/1000.0;
+    strcopy(activeBank[client][slot], PLATFORM_MAX_PATH, clip.file);
+    deadline[client][slot] = now + clip.duration/1000.0;
+    if (!pendingBanks) nextBankStop = 0.0;
     pendingBanks++;
+    ScheduleBankStop(deadline[client][slot]);
     EmitBank(client, slot, start ? SND_DELAY : SND_NOFLAGS, volume, when);
-    return true;
 }
