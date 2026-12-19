@@ -194,6 +194,7 @@ void CurrencyLeaderboard_RefreshIfRequested()
         || !g_DatabaseReady || g_Database == null) return;
     g_CurrencyLeaderboardRefreshRequested = false;
     g_CurrencyLeaderboardInFlight = true;
+    WelfareRobot_RefreshHistory();
     // Limit first. Cast only the lookup value so MariaDB can use both SteamID indexes.
     char cacheJoin[128], nameJoin[128];
     strcopy(cacheJoin, sizeof(cacheJoin), g_IsMySql

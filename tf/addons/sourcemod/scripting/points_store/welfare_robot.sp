@@ -22,6 +22,8 @@ void WelfareRobot_OnPluginStart()
     g_WelfareRobotCookie = new Cookie("points_store_welfare_robot", "Automatic welfare collection enabled", CookieAccess_Private);
     RegConsoleCmd("sm_welfarebot", Command_WelfareRobot, "Toggle your Automatic Welfare Robot.");
     RegConsoleCmd("sm_welfarerobot", Command_WelfareRobot, "Toggle your Automatic Welfare Robot.");
+    RegConsoleCmd("sm_bothistory", Command_RobotHistory, "Show personal and global welfare robot collections.");
+    RegConsoleCmd("sm_welfarebothistory", Command_RobotHistory, "Show personal and global welfare robot collections.");
     RegConsoleCmd("sm_bot", Command_WelfareRobot, "Toggle your Automatic Welfare Robot.");
     HookEvent("teamplay_round_start", Event_WelfareRobotRoundStart, EventHookMode_PostNoCopy);
     HookEvent("teamplay_round_win", Event_WelfareRobotRoundEnd, EventHookMode_PostNoCopy);
@@ -376,6 +378,7 @@ void WelfareRobot_RetryFailedCollection(int client, int generation, bool ownsReq
 
 void WelfareRobot_AnnounceCollection(int client, int amount)
 {
+    RecordRobotPayout(client, amount);
     g_WelfareRobotAllowSpectator[client] = false;
     char prefix[96], currency[BP_CURRENCY_LONG_MAX];
     GetCurrencyPrefix(prefix, sizeof(prefix));
@@ -384,4 +387,109 @@ void WelfareRobot_AnnounceCollection(int client, int amount)
     GetCurrencyColorTag(color, sizeof(color));
     CPrintToChat(client, "%s Your {gold}Welfare Robot{default} collected %s%d %s{default} for you!", prefix, color, amount, currency);
     SaySounds_TryPlayCommand(client, BP_SOUND_COMMAND, false);
+}
+
+// Store one cumulative counter per account. The global total is derived from
+// those same rows, including accounts outside the balance leaderboard.
+#define ROBOT_HISTORY_PREFIX "robot:"
+static StringMap g_RobotHistory;
+static int g_RobotHistoryTotal;
+static int g_RobotHistoryRequest;
+static bool g_RobotHistoryChanged;
+
+void WelfareRobot_RefreshHistory()
+{
+    char query[256];
+    FormatEx(query, sizeof(query),
+        "SELECT stat_key, value FROM %s WHERE stat_key LIKE 'robot:%%'", BP_ECONOMY_TABLE);
+    g_RobotHistoryChanged = false;
+    g_Database.Query(SQL_RobotHistory, query, ++g_RobotHistoryRequest);
+}
+
+public void SQL_RobotHistory(Database db, DBResultSet results, const char[] error, any request)
+{
+    if (request != g_RobotHistoryRequest) return;
+    if (results == null || error[0])
+    {
+        LogError("[points_store] Welfare robot history refresh failed: %s", error);
+        CreateTimer(30.0, Timer_RetryRobotHistory, request);
+        return;
+    }
+
+    // A payout crossed this snapshot. Read again after the queued increment.
+    if (g_RobotHistoryChanged)
+    {
+        WelfareRobot_RefreshHistory();
+        return;
+    }
+
+    StringMap next = new StringMap();
+    int total;
+    char key[BP_ECONOMY_KEY_MAX];
+    while (results.FetchRow())
+    {
+        results.FetchString(0, key, sizeof(key));
+        int amount = results.FetchInt(1);
+        next.SetValue(key, amount);
+        total += amount;
+    }
+    delete g_RobotHistory;
+    g_RobotHistory = next;
+    g_RobotHistoryTotal = total;
+    LogMessage("[points_store] Welfare robot history cache ready: %d accounts.", next.Size);
+}
+
+public Action Timer_RetryRobotHistory(Handle timer, any request)
+{
+    if (request == g_RobotHistoryRequest)
+    {
+        if (g_DatabaseReady && g_Database != null) WelfareRobot_RefreshHistory();
+        else CreateTimer(30.0, Timer_RetryRobotHistory, request);
+    }
+    return Plugin_Stop;
+}
+
+static bool RobotHistoryKey(int client, char[] key, int length)
+{
+    char steamId[32];
+    if (!GetClientSteamId64(client, steamId, sizeof(steamId))) return false;
+    FormatEx(key, length, "%s%s", ROBOT_HISTORY_PREFIX, steamId);
+    return true;
+}
+
+static void RecordRobotPayout(int client, int amount)
+{
+    char key[BP_ECONOMY_KEY_MAX];
+    if (!RobotHistoryKey(client, key, sizeof(key)) || !QueueEconomyDelta(key, amount))
+    {
+        LogError("[points_store] Could not queue welfare robot history update.");
+        return;
+    }
+    g_RobotHistoryChanged = true;
+    if (g_RobotHistory != null)
+    {
+        int previous;
+        g_RobotHistory.GetValue(key, previous);
+        g_RobotHistory.SetValue(key, previous + amount);
+        g_RobotHistoryTotal += amount;
+    }
+}
+
+public Action Command_RobotHistory(int client, int args)
+{
+    if (!Client_IsHumanInGame(client)) return Plugin_Handled;
+    char key[BP_ECONOMY_KEY_MAX];
+    if (g_RobotHistory == null || !RobotHistoryKey(client, key, sizeof(key)))
+    {
+        CPrintToChat(client, "%s Welfare Robot history is loading. Please try again shortly.", g_CurrencyPrefix);
+        return Plugin_Handled;
+    }
+    int personal;
+    g_RobotHistory.GetValue(key, personal);
+    char currency[BP_CURRENCY_LONG_MAX], color[BP_CURRENCY_COLOR_MAX + 2];
+    GetCurrencyLongLabel(currency, sizeof(currency));
+    GetCurrencyColorTag(color, sizeof(color));
+    CPrintToChat(client, "%s Your {gold}Welfare Robot{default} has collected %s%d %s{default} for you.", g_CurrencyPrefix, color, personal, currency);
+    CPrintToChat(client, "%s All {gold}Welfare Robots{default} have collected %s%d %s{default} in total.", g_CurrencyPrefix, color, g_RobotHistoryTotal, currency);
+    return Plugin_Handled;
 }
