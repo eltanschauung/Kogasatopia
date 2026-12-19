@@ -145,7 +145,10 @@ bool AmplifierOn[ME];
 bool AmplifierSapped[ME];
 bool AmplifierCarried[ME];
 bool AmplifierIdleSoundPlaying[ME];
-bool ConditionApplied[ME][MP];
+// A player may retain several amplifier sources until leaving all ranges.
+// Store one bit per entity and stop scanning at the highest word touched.
+int g_AppliedSources[MP][(ME + 31) / 32];
+int g_AppliedWordCount[MP];
 float AmplifierDistance[ME];
 TFCond AmplifierCondition[ME];
 int BuildingRef[ME];
@@ -498,7 +501,8 @@ void Amplifier_OnMapEnd()
 	{
 		g_AmplifierHandledDestructionRef[ent] = INVALID_ENT_REFERENCE;
 	}
-	for (int ent = 1; ent < GetTrackedEntityLimit(); ent++)
+	int maxEntities = GetTrackedEntityLimit();
+	for (int ent = 1; ent < maxEntities; ent++)
 	{
 		ResetAmplifierBuildingState(ent);
 	}
@@ -718,16 +722,15 @@ void RemoveBuilding(int client, const char[] buildingClass)
 
 	char classname[64];
 
-	for (int j = 1; j < GetTrackedEntityLimit(); j++)
+	int maxEntities = GetTrackedEntityLimit();
+	for (int j = 1; j < maxEntities; j++)
 	{
+		if (!BuildingRef[j]) continue;
 		int ent = EntRefToEntIndex(BuildingRef[j]);
 		if (!IsTrackedEntityIndex(ent) || !IsValidEntity(ent))
 		{
-			if (BuildingRef[j] != 0)
-			{
-				BuildingRef[j] = 0;
-				ClearAmplifierConditionForBuilding(j);
-			}
+			BuildingRef[j] = 0;
+			ClearAmplifierConditionForBuilding(j);
 			continue;
 		}
 
@@ -750,7 +753,8 @@ public any Native_DestroyOwnedBuildings(Handle plugin, int numParams)
 
 	int removed;
 	char classname[64], destroyCmd[32];
-	for (int ent = MaxClients + 1; ent < GetTrackedEntityLimit(); ent++)
+	int maxEntities = GetTrackedEntityLimit();
+	for (int ent = MaxClients + 1; ent < maxEntities; ent++)
 	{
 		if (!IsValidEntity(ent))
 		{
@@ -1162,7 +1166,8 @@ bool IsAmplifierConstructionComplete(int ent)
 
 void ClampAmplifierHealthToMax(int ent)
 {
-	SetEntProp(ent, Prop_Send, "m_iMaxHealth", AMPLIFIER_HEALTH);
+	if (GetEntProp(ent, Prop_Send, "m_iMaxHealth") != AMPLIFIER_HEALTH)
+		SetEntProp(ent, Prop_Send, "m_iMaxHealth", AMPLIFIER_HEALTH);
 
 	int currentHealth = GetEntProp(ent, Prop_Send, "m_iHealth");
 	if (currentHealth > AMPLIFIER_HEALTH)
@@ -1186,14 +1191,20 @@ void ReassertAmplifierRuntimeState(int ent)
 	if (!IsDispenserClass(buildingClass) && !IsSentryClass(buildingClass))
 		return;
 
-	SetEntProp(ent, Prop_Send, "m_bDisabled", 1);
-	SetEntProp(ent, Prop_Send, "m_iUpgradeLevel", 1);
-	SetEntProp(ent, Prop_Send, "m_iHighestUpgradeLevel", 1);
-	if (HasEntProp(ent, Prop_Send, "m_bMiniBuilding"))
+	// The watchdog runs every 0.1s. Even a same-value SetEntProp marks
+	// a send property changed, so repair only values TF2 has overwritten.
+	if (GetEntProp(ent, Prop_Send, "m_bDisabled") != 1)
+		SetEntProp(ent, Prop_Send, "m_bDisabled", 1);
+	if (GetEntProp(ent, Prop_Send, "m_iUpgradeLevel") != 1)
+		SetEntProp(ent, Prop_Send, "m_iUpgradeLevel", 1);
+	if (GetEntProp(ent, Prop_Send, "m_iHighestUpgradeLevel") != 1)
+		SetEntProp(ent, Prop_Send, "m_iHighestUpgradeLevel", 1);
+	if (HasEntProp(ent, Prop_Send, "m_bMiniBuilding") && GetEntProp(ent, Prop_Send, "m_bMiniBuilding"))
 	{
 		SetEntProp(ent, Prop_Send, "m_bMiniBuilding", 0);
 	}
-	SetEntPropFloat(ent, Prop_Send, "m_flModelScale", 1.0);
+	if (GetEntPropFloat(ent, Prop_Send, "m_flModelScale") != 1.0)
+		SetEntPropFloat(ent, Prop_Send, "m_flModelScale", 1.0);
 	if (!IsAmplifierActiveModel(ent))
 		SetAmplifierActiveVisualState(ent);
 	ClampAmplifierHealthToMax(ent);
@@ -1211,15 +1222,27 @@ float GetAmplifierEffectLength()
 	return GetConVarFloat(cvarEffectLength);
 }
 
-void ClearAmplifierConditionForClient(int client, int maxEntities)
+static bool HasAmplifierSource(int client, int ent)
+{
+	return (g_AppliedSources[client][ent >> 5] & (1 << (ent & 31))) != 0;
+}
+
+static void MarkAmplifierSource(int client, int ent)
+{
+	int word = ent >> 5;
+	g_AppliedSources[client][word] |= 1 << (ent & 31);
+	if (g_AppliedWordCount[client] <= word)
+		g_AppliedWordCount[client] = word + 1;
+}
+
+void ClearAmplifierConditionForClient(int client)
 {
 	if (!IsValidPlayerIndex(client))
 		return;
 
-	for (int ent = 1; ent < GetTrackedEntityLimit(maxEntities); ent++)
-	{
-		ConditionApplied[ent][client] = false;
-	}
+	for (int word = 0; word < g_AppliedWordCount[client]; word++)
+		g_AppliedSources[client][word] = 0;
+	g_AppliedWordCount[client] = 0;
 }
 
 void ClearAmplifierConditionForBuilding(int ent)
@@ -1227,17 +1250,18 @@ void ClearAmplifierConditionForBuilding(int ent)
 	if (!IsTrackedEntityIndex(ent))
 		return;
 
+	int word = ent >> 5;
+	int keep = ~(1 << (ent & 31));
 	for (int client = 1; client <= MaxClients; client++)
-	{
-		ConditionApplied[ent][client] = false;
-	}
+		g_AppliedSources[client][word] &= keep;
 }
 
 int CollectActiveAmplifiers(int maxEntities, int activeAmps[ME])
 {
 	int activeCount = 0;
 
-	for (int slot = 1; slot < GetTrackedEntityLimit(maxEntities); slot++)
+	int limit = GetTrackedEntityLimit(maxEntities);
+	for (int slot = 1; slot < limit; slot++)
 	{
 		int ref = BuildingRef[slot];
 		if (ref == 0)
@@ -1250,13 +1274,15 @@ int CollectActiveAmplifiers(int maxEntities, int activeAmps[ME])
 			ClearAmplifierConditionForBuilding(slot);
 			continue;
 		}
+		// Ordinary sentries and dispensers are tracked for removal too.
+		if (!AmplifierOn[ent]) continue;
 		if (IsAmplifierBeingCarried(ent))
 		{
 			ClearAmplifierConditionForBuilding(ent);
 			continue;
 		}
 
-		if (IsActiveAmplifier(ent))
+		if (!AmplifierSapped[ent] && IsValidEntity(ent))
 		{
 			ReassertAmplifierRuntimeState(ent);
 			activeAmps[activeCount++] = ent;
@@ -1309,17 +1335,17 @@ bool TryApplyAmplifierToClient(int client, int amp)
     if (!AddAmplifierEffect(client))
         return false;
 
-    if (!ConditionApplied[amp][client])
+    if (!HasAmplifierSource(client, amp))
     {
         EmitSoundToClient(client, AMPLIFIER_BUFF_SOUND, amp, _, SNDLEVEL_NORMAL, SND_NOFLAGS, 0.5, SNDPITCH_HIGH);
     }
-    ConditionApplied[amp][client] = true;
+    MarkAmplifierSource(client, amp);
     g_PlayerState[client].nearAmplifier = true;
 
     return true;
 }
 
-void ApplyAmplifierEffectsToPlayers(int activeAmps[ME], int activeCount, int maxEntities)
+void ApplyAmplifierEffectsToPlayers(int activeAmps[ME], int activeCount)
 {
 	for (int client = 1; client <= MaxClients; client++)
 	{
@@ -1327,6 +1353,8 @@ void ApplyAmplifierEffectsToPlayers(int activeAmps[ME], int activeCount, int max
 			continue;
 
 		g_PlayerState[client].nearAmplifier = false;
+		if (activeCount == 0 && g_AppliedWordCount[client] == 0)
+			continue;
 
 		if (!IsPlayerAlive(client) || !IsValidEdict(client))
 			continue;
@@ -1338,9 +1366,9 @@ void ApplyAmplifierEffectsToPlayers(int activeAmps[ME], int activeCount, int max
                 break;
 		}
 
-		if (!g_PlayerState[client].nearAmplifier)
+		if (!g_PlayerState[client].nearAmplifier && g_AppliedWordCount[client] != 0)
 		{
-			ClearAmplifierConditionForClient(client, maxEntities);
+			ClearAmplifierConditionForClient(client);
 		}
 	}
 }
@@ -1363,9 +1391,6 @@ void DamageEnemiesFromAmplifierPulse(int amp, float amplifierPos[3])
         GetEntPropVector(client, Prop_Send, "m_vecOrigin", clientPos);
         if (GetVectorDistance(clientPos, amplifierPos) > AMPLIFIER_DAMAGE_RADIUS)
             continue;
-        if (!TraceTargetIndex(amp, client, amplifierPos, clientPos))
-            continue;
-
         TFTeam clientTeam = view_as<TFTeam>(GetClientTeam(client));
         if (clientTeam == amplifierTeam)
             continue;
@@ -1375,6 +1400,9 @@ void DamageEnemiesFromAmplifierPulse(int amp, float amplifierPos[3])
         {
             continue;
         }
+
+        if (!TraceTargetIndex(amp, client, amplifierPos, clientPos))
+            continue;
 
         TFCond condition = DefaultCondition;
         Action result = Plugin_Continue;
@@ -1402,7 +1430,7 @@ void PulseAmplifierBuilding(int ent)
 	GetEntPropVector(ent, Prop_Send, "m_vecOrigin", pos);
 
 	float ringPos[3];
-	GetEntPropVector(ent, Prop_Send, "m_vecOrigin", ringPos);
+	ringPos = pos;
 	float modelScale = GetEntPropFloat(ent, Prop_Send, "m_flModelScale");
 	if (modelScale <= 0.0)
 		modelScale = 1.0;
@@ -1453,8 +1481,8 @@ void PulseAmplifierBuildings()
 		if (ref == 0)
 			continue;
 
-		int ent = EntRefToEntIndex(ref);
-		PulseAmplifierBuilding(ent);
+		if (AmplifierOn[slot])
+			PulseAmplifierBuilding(EntRefToEntIndex(ref));
 	}
 }
 
@@ -1463,7 +1491,7 @@ public Action Timer_amplifier(Handle hTimer)
     int maxEntities = GetTrackedEntityLimit();
     int activeCount = CollectActiveAmplifiers(maxEntities, g_ActiveAmplifiers);
 
-    ApplyAmplifierEffectsToPlayers(g_ActiveAmplifiers, activeCount, maxEntities);
+    ApplyAmplifierEffectsToPlayers(g_ActiveAmplifiers, activeCount);
 
 	return Plugin_Continue;
 }
@@ -1476,6 +1504,26 @@ public Action Timer_amplifier_pulse(Handle hTimer)
 	return Plugin_Stop;
 }
 
+// Preserve the old lowest-entity-first assist rule, including the first
+// eligible source ending the search even when its builder has disconnected.
+static int FindAssistingAmplifier(int attacker)
+{
+	for (int word = 0; word < g_AppliedWordCount[attacker]; word++)
+	{
+		int mask = g_AppliedSources[attacker][word];
+		if (!mask) continue;
+		for (int bit = 0; bit < 32; bit++)
+		{
+			if (!(mask & (1 << bit))) continue;
+			int ent = word * 32 + bit;
+			if (ent != attacker && AmplifierOn[ent] && !AmplifierSapped[ent]
+				&& BuildingRef[ent] != 0 && EntRefToEntIndex(BuildingRef[ent]) == ent)
+				return ent;
+		}
+	}
+	return -1;
+}
+
 public Action event_player_death(Event event, const char[] name, bool dontBroadcast)
 {
 	int attacker = GetClientOfUserId(GetEventInt(event, "attacker"));
@@ -1484,34 +1532,24 @@ public Action event_player_death(Event event, const char[] name, bool dontBroadc
 		return Plugin_Continue;
 	}
 
-	int maxEntities = GetTrackedEntityLimit();
-	for (int i = 1; i < maxEntities; i++)
+	int ent = FindAssistingAmplifier(attacker);
+	if (ent != -1)
 	{
-		int ent = EntRefToEntIndex(BuildingRef[i]);
-		if (!IsTrackedEntityIndex(ent) || !AmplifierOn[ent] || AmplifierSapped[ent] || attacker == i)
+		int builder = GetEntPropEnt(ent, Prop_Send, "m_hBuilder");
+		if (IsValidPlayerIndex(builder))
 		{
-			continue;
-		}
-
-		if (ConditionApplied[ent][attacker])
-		{
-			int builder = GetEntPropEnt(ent, Prop_Send, "m_hBuilder");
-			if (IsValidPlayerIndex(builder))
+			g_PlayerState[builder].engiAssists++;
+			if (g_PlayerState[builder].engiAssists >= 4)
 			{
-				g_PlayerState[builder].engiAssists++;
-				if (g_PlayerState[builder].engiAssists >= 4)
+				Event escortEvent = CreateEvent("player_escort_score", true);
+				if (escortEvent != null)
 				{
-					Event escortEvent = CreateEvent("player_escort_score", true);
-					if (escortEvent != null)
-					{
-						escortEvent.SetInt("player", builder);
-						escortEvent.SetInt("points", 1);
-						escortEvent.Fire();
-					}
-					g_PlayerState[builder].engiAssists = 0;
+					escortEvent.SetInt("player", builder);
+					escortEvent.SetInt("points", 1);
+					escortEvent.Fire();
 				}
+				g_PlayerState[builder].engiAssists = 0;
 			}
-			break;
 		}
 	}
 	return Plugin_Continue;
@@ -1763,6 +1801,7 @@ public Action SapperCheckStage1(Handle hTimer, any ref)
 			for (int i = 1; i < maxEntities; i++)
 			{
 				int ampref = BuildingRef[i];
+				if (!ampref) continue;
 				int ampent = EntRefToEntIndex(ampref);
 				if (IsTrackedEntityIndex(ampent) && IsValidEntity(ampent) && GetEntProp(ampent, Prop_Send, "m_bHasSapper") == 1 && !AmplifierSapped[ampent])
 				{
@@ -1916,6 +1955,7 @@ void ConvertAllAmplifiersToBuildings()
 	int maxEntities = GetTrackedEntityLimit();
 	for (int i = 1; i < maxEntities; i++)
 	{
+		if (!BuildingRef[i]) continue;
 		int ent = EntRefToEntIndex(BuildingRef[i]);
 		if (IsTrackedEntityIndex(ent) && IsValidEntity(ent) && AmplifierOn[ent])
 		{
@@ -1987,6 +2027,7 @@ public any Native_HasAmplifier(Handle plugin, int numParams)
 	for (int i = 1; i < maxEntities; i++)
 	{
 		int ampref = BuildingRef[i];
+		if (!ampref) continue;
 		int ampent = EntRefToEntIndex(ampref);
 		if (IsTrackedEntityIndex(ampent) && IsValidEntity(ampent) && GetEntPropEnt(ampent, Prop_Send, "m_hBuilder") == client)
 			count++;
