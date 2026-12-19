@@ -1,6 +1,8 @@
+bool g_WeaponsGameplayEnabled;
+
 bool WeaponsGameplay_IsEnabled()
 {
-	return !g_bPluginEnding && g_hGameplayEnabled != null && GetConVarBool(g_hGameplayEnabled);
+	return !g_bPluginEnding && g_WeaponsGameplayEnabled;
 }
 
 public MRESReturn CTFPlayerShared_Burn_Post(Address sharedAddress, DHookParam parameters)
@@ -256,6 +258,7 @@ void WeaponsGameplay_OnPluginStart(GameData conf) {
 	PreCacheWeaponSounds();
 	g_hGameplayEnabled = CreateConVar("sm_weapons_gameplay_enabled", "1",
 		"Enable gameplay changes while keeping custom weapon loadouts, models, and sounds active.");
+	g_WeaponsGameplayEnabled = g_hGameplayEnabled.BoolValue;
 	g_hGameplayEnabled.AddChangeHook(WeaponsGameplay_OnEnabledChanged);
 	g_hPomsonDamageMult = CreateConVar("sm_weapons_pomson_damage_mult", "0.50", "Damage multiplier for the Pomson 6000", FCVAR_NONE, true, 0.1, true, 2.0);
 	g_hBisonDamageMult = CreateConVar("sm_weapons_bison_damage_mult", "0.8", "Damage multiplier for the Righteous Bison", FCVAR_NONE, true, 0.1, true, 2.0);
@@ -291,7 +294,6 @@ void WeaponsGameplay_OnPluginStart(GameData conf) {
 				SDKHook(i, SDKHook_TraceAttack, OnTraceAttack);
 				SDKHook(i, SDKHook_OnTakeDamageAlive, OnTakeDamageAlive);
 				SDKHook(i, SDKHook_OnTakeDamageAlivePost, WeaponsGameplay_OnTakeDamageAlivePost);
-				SDKHook(i, SDKHook_PostThinkPost, HuntingRevolver_OnPostThinkPost);
 			}
 		}
 
@@ -514,7 +516,6 @@ void WeaponsGameplay_OnClientPutInServer(int client)
 		SDKHook(client, SDKHook_TraceAttack, OnTraceAttack);
 		SDKHook(client, SDKHook_OnTakeDamageAlive, OnTakeDamageAlive);
 		SDKHook(client, SDKHook_OnTakeDamageAlivePost, WeaponsGameplay_OnTakeDamageAlivePost);
-		SDKHook(client, SDKHook_PostThinkPost, HuntingRevolver_OnPostThinkPost);
 		ResetClientArrays(client);
 	}
 }

@@ -53,6 +53,7 @@ static void Escampette_QueueSpeedRecalculation(int client)
 
 public void WeaponsGameplay_OnEnabledChanged(ConVar convar, const char[] oldValue, const char[] newValue)
 {
+	g_WeaponsGameplayEnabled = convar.BoolValue;
 	bool enabled = WeaponsGameplay_IsEnabled();
 	WeaponsGameplay_SetPatchesEnabled(enabled);
 	// Release locks on disable; baseline shots fired while disabled on enable.

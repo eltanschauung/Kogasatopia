@@ -426,12 +426,18 @@ bool CustomHats_ModelHasParticle(const char[] model, const char[] effect)
 
 static bool CustomHats_CanDisplayParticle(int client)
 {
-	return Client_IsInGame(client) && IsPlayerAlive(client)
-		&& !TF2_IsPlayerInCondition(client, TFCond_Cloaked)
-		&& !TF2_IsPlayerInCondition(client, TFCond_Disguised)
-		&& !TF2_IsPlayerInCondition(client, TFCond_Disguising)
-		&& !TF2_IsPlayerInCondition(client, TFCond_Stealthed)
-		&& !TF2_IsPlayerInCondition(client, TFCond_StealthedUserBuffFade);
+	if (!Client_IsInGame(client) || !IsPlayerAlive(client))
+		return false;
+
+	// TF2 mirrors conditions 0..31 across two fields. Both stealth flags
+	// live in the 64..95 field. Read each field at most once per snapshot.
+	const int hidden = (1 << view_as<int>(TFCond_Cloaked))
+		| (1 << view_as<int>(TFCond_Disguised)) | (1 << view_as<int>(TFCond_Disguising));
+	const int stealth = (1 << (view_as<int>(TFCond_Stealthed) - 64))
+		| (1 << (view_as<int>(TFCond_StealthedUserBuffFade) - 64));
+	return !(GetEntProp(client, Prop_Send, "m_nPlayerCond") & hidden)
+		&& !(GetEntProp(client, Prop_Send, "_condition_bits") & hidden)
+		&& !(GetEntProp(client, Prop_Send, "m_nPlayerCondEx2") & stealth);
 }
 
 void CustomHats_AttachParticle(int client, int wearable, int hatIndex)

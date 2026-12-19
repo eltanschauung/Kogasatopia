@@ -231,6 +231,14 @@ Action WeaponsProfiled_OnPlayerRunCmd(
 	int &tickCount,
 	int &randomSeed)
 {
+	// OnWeaponSwitch tracks normal equips. For a missed deploy, the first
+	// secondary attack still resolves the actual active weapon below.
+	bool attack2 = (buttons & IN_ATTACK2) != 0;
+	if (!attack2 && tf2_players[client].huntingRevolverWeaponRef == INVALID_ENT_REFERENCE)
+	{
+		return Plugin_Continue;
+	}
+
 	if (!WeaponsGameplay_IsEnabled() || !Weapons_IsClientInGame(client) || !IsPlayerAlive(client))
 	{
 		return Plugin_Continue;
@@ -254,15 +262,13 @@ Action WeaponsProfiled_OnPlayerRunCmd(
 		HuntingRevolver_RecognizeWeapon(client, activeWeapon);
 	}
 
-	bool attack2 = (buttons & IN_ATTACK2) != 0;
-	bool jumping = GetEntProp(client, Prop_Send, "m_bJumping") != 0;
 	if (attack2 && !tf2_players[client].huntingRevolverAttack2Held)
 	{
 		if (tf2_players[client].huntingRevolverZoomed)
 		{
 			HuntingRevolver_SetZoom(client, false);
 		}
-		else if (!jumping)
+		else if (GetEntProp(client, Prop_Send, "m_bJumping") == 0)
 		{
 			HuntingRevolver_SetZoom(client, true);
 		}
@@ -343,9 +349,22 @@ static void HuntingRevolver_SetFOV(int client, int fov)
 	WeaponsView_SetZoom(client, fov, HUNTING_REVOLVER_ZOOM_TIME);
 }
 
+// Jump cancellation only needs PostThink while the player is zoomed.
+static void HuntingRevolver_SetZoomTracking(int client, bool enabled)
+{
+	if (tf2_players[client].huntingRevolverZoomed == enabled)
+		return;
+
+	tf2_players[client].huntingRevolverZoomed = enabled;
+	if (enabled)
+		SDKHook(client, SDKHook_PostThinkPost, HuntingRevolver_OnPostThinkPost);
+	else if (IsClientInGame(client))
+		SDKUnhook(client, SDKHook_PostThinkPost, HuntingRevolver_OnPostThinkPost);
+}
+
 static void HuntingRevolver_SetZoom(int client, bool enabled)
 {
-	tf2_players[client].huntingRevolverZoomed = enabled;
+	HuntingRevolver_SetZoomTracking(client, enabled);
 	tf2_players[client].huntingRevolverZoomReadyTime = enabled
 		? GetGameTime() + HUNTING_REVOLVER_ZOOM_TIME
 		: 0.0;
@@ -367,7 +386,7 @@ void HuntingRevolver_ResetClient(int client, int knownWeapon = -1)
 		|| tf2_players[client].huntingRevolverAttack2Held
 		|| HuntingRevolver_IsWeapon(knownWeapon);
 
-	tf2_players[client].huntingRevolverZoomed = false;
+	HuntingRevolver_SetZoomTracking(client, false);
 	tf2_players[client].huntingRevolverZoomReadyTime = 0.0;
 	if (customContext && IsClientInGame(client))
 	{
