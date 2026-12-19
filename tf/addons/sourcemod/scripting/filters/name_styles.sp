@@ -588,8 +588,10 @@ bool BuildPatternedName(const char[] name, const char[] pattern, char[] output, 
     }
     if (StrEqual(pattern, NAME_PATTERN_CHRISTMAS, false))
     {
-        int colors[] = {0xFF4545, 0xFFFFFF, 0x42DB78};
-        BuildPaletteName(name, colors, sizeof(colors), output, maxlen);
+        int colors[] = {0x36CF78, 0xFFD36A, 0xFF505B, 0x36CF78, 0xFFD36A, 0xFF505B};
+        // Keep the sequence in order when there are fewer than six glyphs.
+        int count = CountUtf8Chars(name);
+        BuildPaletteName(name, colors, count < sizeof(colors) ? count : sizeof(colors), output, maxlen);
         return true;
     }
     if (IsRainbowNamePattern(pattern))
