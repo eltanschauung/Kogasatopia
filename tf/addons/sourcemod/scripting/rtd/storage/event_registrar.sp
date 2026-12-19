@@ -99,7 +99,7 @@ enum struct EventRegistrar
 
 	void Bind(int client, Perk perk)
 	{
-		bool hadInput = this.WantsInput(client);
+		int previous = this.BridgeFlags(client);
 		this._onConditionAdded.Bind(client, perk);
 		this._onConditionRemoved.Bind(client, perk);
 		this._onPlayerAttacked.Bind(client, perk);
@@ -111,13 +111,32 @@ enum struct EventRegistrar
 		this._onResupply.Bind(client, perk);
 		this._onVoice.Bind(client, perk);
 		this._onSound.Bind(client, perk);
-		if (hadInput != this.WantsInput(client))
+		if (!client)
+			return;
+		RefreshRtdHooks(client);
+		if (previous != this.BridgeFlags(client))
 			UpdateRtdBridge(client);
 	}
 
-	bool WantsInput(int client)
+	int BridgeFlags(int client)
 	{
-		return this._onPlayerRunCmd.masks[client] != 0;
+		// Global condition handlers only care about spy and charge transitions.
+		// Lucky Sandvich grants a single crit that can outlast the roll.
+		int flags;
+		if (this._onPlayerRunCmd.masks[client])
+			flags |= RTD_INPUT;
+		if (this._onConditionAdded.masks[client] & ~this._onConditionAdded.everyone)
+			flags |= RTD_ADD_COND;
+		if (this._onConditionRemoved.masks[client] & ~this._onConditionRemoved.everyone)
+			flags |= RTD_REMOVE_COND;
+		if ((this._onAttackCritCheck.masks[client] & ~this._onAttackCritCheck.everyone) || LuckySandvichHasCrit(client))
+			flags |= RTD_CRIT;
+		return flags;
+	}
+
+	bool WantsSound(int client)
+	{
+		return this._onSound.masks[client] != 0;
 	}
 
 	bool WantsDamage(int client)

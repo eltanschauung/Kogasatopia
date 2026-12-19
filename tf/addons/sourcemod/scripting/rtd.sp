@@ -165,7 +165,7 @@ public void OnPluginStart()
 	// ConVars
 	CreateConVar("sm_rtd2_version", PLUGIN_VERSION, "Current RTD version, do not change.", FLAGS_CVARS|FCVAR_DONTRECORD|FCVAR_SPONLY);
 	SetupConVars();
-	g_cvFireworkOnly = CreateConVar("sm_rtd2_firework_only", "1",
+	g_cvFireworkOnly = CreateConVar("sm_rtd2_firework_only", "0",
 		"Only allow Firework; omit all full-RTD hooks. Mode changes apply at the next map start.",
 		FLAGS_CVARS, true, 0.0, true, 1.0);
 	g_bFireworkOnly = g_cvFireworkOnly.BoolValue;
@@ -301,7 +301,11 @@ public void OnClientPutInServer(int client)
 {
 	g_bFreeRtdNoticeScheduled[client] = false;
 	g_bRtdCooldownHudVisible[client] = false;
+	g_bLuckySandvichCrit.Unset(client);
+	g_eMuteNextResupply.Unset(client);
 	g_hRollers.Reset(client);
+	if (g_bFullRuntimeActive)
+		UpdateRtdBridge(client);
 	g_iLastFireworkTime[client] = 0;
 	g_bRtdCooldownPending[client] = false;
 	g_bPurchasedFirework[client] = false;
@@ -323,7 +327,11 @@ public void OnClientDisconnect(int client)
 	if (g_hRollers.GetInRoll(client))
 		RemovePerk(client, RTDRemove_Disconnect);
 
+	g_bLuckySandvichCrit.Unset(client);
+	g_eMuteNextResupply.Unset(client);
 	g_hRollers.Reset(client);
+	if (g_bFullRuntimeActive)
+		UpdateRtdBridge(client);
 	g_iLastFireworkTime[client] = 0;
 	g_bRtdCooldownPending[client] = false;
 	g_bPurchasedFirework[client] = false;
@@ -1163,7 +1171,7 @@ public int ManagerRollCostMenu(Menu menu, MenuAction action, int client, int ite
 
 public Action Listener_Sound(int clients[MAXPLAYERS], int& iLen, char sSample[PLATFORM_MAX_PATH], int& iEnt, int& iChannel, float& fVol, int& iLevel, int& iPitch, int& iFlags, char sEntry[PLATFORM_MAX_PATH], int& iSeed)
 {
-	if (!IsValidClient(iEnt))
+	if (iEnt < 1 || iEnt > MaxClients || !g_RtdSoundUsers.Test(iEnt) || !IsClientInGame(iEnt))
 		return Plugin_Continue;
 
 	return (Stocks_Sound(iEnt, sSample) && Events.Sound(iEnt, sSample)) ? Plugin_Continue : Plugin_Stop;

@@ -1,6 +1,6 @@
 # RTD firework-only mode
 
-`sm_rtd2_firework_only` defaults to `1`; `0` restores full RTD. The mode is
+`sm_rtd2_firework_only` defaults to `0` for full RTD. Set it to `1` for Firework only. The mode is
 latched at map start so delayed non-Firework effects are not abandoned mid-roll.
 
 Firework-only maps have no RTD game-event, usercmd, critical-hit, condition,
@@ -29,8 +29,8 @@ from RTD itself and present in the optional bridge.
 `rtd_full_events_probe.sp` is an isolated fake core. It never changes any real
 player's input, weapon, conditions or critical-hit result. Replace the private native name
 `RTD2_GetRuntimeOwner` with `RTDProbe_GetRuntimeOwner` in a test copy of the
-bridge, then compile it as `plugins/disabled/rtd_full_events_probe_bridge.smx`, load the
-probe on empty MGE, then run `sm_rtd_bridge_probe`. Expected: 12 checks, 0
+bridge alongside its `macros.sp` include, then compile it as `plugins/disabled/rtd_full_events_probe_bridge.smx`, load the
+probe on empty MGE, then run `sm_rtd_bridge_probe`. Expected: 15 checks, 0
 failures, including idle dispatch, array/reference copy-back and actual helper unload. Unload
 and retire both test binaries afterward. The probe uses a distinct private native so production RTD can remain loaded.
 
@@ -40,7 +40,8 @@ disabled in the live config, expected: 16 checks, 0 failures (one unoccupied
 client slot is needed). It checks invalid client death prefixes, config bools,
 and exclusion of the vote ID and bare alias.
 
-After next-map activation, verify `sm_firework` payment/cooldowns and effects;
+In full mode, verify that both commands and the event bridge are available.
+In Firework-only mode, verify `sm_firework` payment, cooldowns and effects.
 `sm_rtd` should report disabled, and `rtd_full_events.smx` should not be loaded.
 Verify Filters' normal/spectator/dead chat and hidden slash commands remain
 unchanged. No production plugin reload or map change is required for these

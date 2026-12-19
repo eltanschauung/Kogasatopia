@@ -17,6 +17,11 @@
 */
 
 ClientFlags g_bLuckySandvichCrit;
+
+bool LuckySandvichHasCrit(int client)
+{
+	return g_bLuckySandvichCrit.Test(client);
+}
 public void LuckySandvich_Call(const int client, const Perk perk, const bool apply)
 {
 	if (apply)
@@ -32,6 +37,7 @@ public void LuckySandvich_Init(const Perk perk)
 void LuckySandvich_ApplyPerk(const int client, const Perk perk)
 {
 	g_bLuckySandvichCrit.Set(client);
+	UpdateRtdBridge(client);
 
 	int iHealth = perk.GetPrefCell("amount", 1000);
 	SetEntityHealth(client, GetEntProp(client, Prop_Data, "m_iHealth") + iHealth);
@@ -43,5 +49,6 @@ public bool LuckySandvich_AttackCritCheck_Any(const int client, const int iWeapo
 		return false;
 
 	g_bLuckySandvichCrit.Unset(client);
+	UpdateRtdBridge(client);
 	return true;
 }

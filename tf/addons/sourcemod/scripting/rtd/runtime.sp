@@ -4,6 +4,14 @@
 #define RTD_FULL_EVENTS_PLUGIN "disabled/rtd_full_events.smx"
 Handle g_hFullBridgeLoadTimer;
 
+// Keep shared hooks active until the last interested player leaves. A
+// resupply may emit its sound after the Frozen perk has already ended.
+ClientFlags g_RtdDamageUsers;
+ClientFlags g_RtdSoundUsers;
+bool g_RtdDamageHooked;
+bool g_RtdSoundHooked;
+bool g_RtdReleasePending;
+
 public int Native_GetRuntimeOwner(Handle plugin, int params)
 {
 	return view_as<int>(GetMyHandle());
@@ -65,7 +73,6 @@ void StartFullRtdRuntime()
 	HookEvent("player_changeclass", Event_ClassChange);
 	HookEvent("teamplay_round_active", Event_RoundActive);
 	HookEvent("post_inventory_application", Event_Resupply);
-	HookEvent("player_hurt", Event_PlayerHurt);
 	HookEvent("player_chargedeployed", Event_UberchargeDeployed);
 	HookEvent("player_team", Event_PlayerTeam);
 	HookEvent("teamplay_round_start", Event_RoundStart);
@@ -74,7 +81,6 @@ void StartFullRtdRuntime()
 	AddCommandListener(Listener_Say, "say");
 	AddCommandListener(Listener_Say, "say_team");
 	AddCommandListener(Listener_Voice, "voicemenu");
-	AddNormalSoundHook(Listener_Sound);
 	Storage_Precache();
 	Stocks_OnMapStart();
 	PrecachePerkSounds();
@@ -115,12 +121,15 @@ void StopFullRtdRuntime(RTDRemoveReason reason)
 	RemoveCommandListener(Listener_Say, "say");
 	RemoveCommandListener(Listener_Say, "say_team");
 	RemoveCommandListener(Listener_Voice, "voicemenu");
-	RemoveNormalSoundHook(Listener_Sound);
+	g_RtdDamageUsers.Reset();
+	g_RtdSoundUsers.Reset();
+	g_eMuteNextResupply.Reset();
+	g_bLuckySandvichCrit.Reset();
+	ReleaseIdleRtdHooks(0);
 	UnhookEvent("player_death", Event_PlayerDeath);
 	UnhookEvent("player_changeclass", Event_ClassChange);
 	UnhookEvent("teamplay_round_active", Event_RoundActive);
 	UnhookEvent("post_inventory_application", Event_Resupply);
-	UnhookEvent("player_hurt", Event_PlayerHurt);
 	UnhookEvent("player_chargedeployed", Event_UberchargeDeployed);
 	UnhookEvent("player_team", Event_PlayerTeam);
 	UnhookEvent("teamplay_round_start", Event_RoundStart);
@@ -147,7 +156,7 @@ public int RTD_Full_Interest(int client)
 	if (!g_bFullRuntimeActive)
 		return 0;
 	if (client > 0)
-		return Events.WantsInput(client) ? 1 : 0;
+		return Events.BridgeFlags(client);
 
 	return (g_iActiveEntitySpawnedSubscribers > 0 ? 1 : 0)
 		| (g_hHoming != null && g_hHoming.Length > 0 ? 2 : 0);
@@ -168,4 +177,47 @@ void UpdateRtdBridge(int client = 0)
 	Call_PushCell(client);
 	Call_PushCell(interest);
 	Call_Finish();
+}
+
+void RefreshRtdHooks(int client)
+{
+	if (!g_bFullRuntimeActive)
+		return;
+	bool damage = Events.WantsDamage(client);
+	bool sound = Events.WantsSound(client) || g_eMuteNextResupply.Test(client);
+	g_RtdDamageUsers.Bool(client, damage);
+	g_RtdSoundUsers.Bool(client, sound);
+	if (damage && !g_RtdDamageHooked)
+	{
+		HookEvent("player_hurt", Event_PlayerHurt);
+		g_RtdDamageHooked = true;
+	}
+	if (sound && !g_RtdSoundHooked)
+	{
+		AddNormalSoundHook(Listener_Sound);
+		g_RtdSoundHooked = true;
+	}
+
+	// Never remove the callback while the engine is dispatching it.
+	if (!g_RtdReleasePending && ((g_RtdDamageHooked && !g_RtdDamageUsers.Any())
+		|| (g_RtdSoundHooked && !g_RtdSoundUsers.Any())))
+	{
+		g_RtdReleasePending = true;
+		RequestFrame(ReleaseIdleRtdHooks);
+	}
+}
+
+public void ReleaseIdleRtdHooks(any unused)
+{
+	g_RtdReleasePending = false;
+	if (g_RtdDamageHooked && !g_RtdDamageUsers.Any())
+	{
+		UnhookEvent("player_hurt", Event_PlayerHurt);
+		g_RtdDamageHooked = false;
+	}
+	if (g_RtdSoundHooked && !g_RtdSoundUsers.Any())
+	{
+		RemoveNormalSoundHook(Listener_Sound);
+		g_RtdSoundHooked = false;
+	}
 }

@@ -32,6 +32,11 @@ enum struct ClientFlags
 		return view_as<bool>(this.iVals[iOverflows] & (1 << (iIndex - 32 * iOverflows)));
 	}
 
+	bool Any()
+	{
+		return (this.iVals[0] | this.iVals[1] | this.iVals[2] | this.iVals[3]) != 0;
+	}
+
 	void Reset()
 	{
 		this.iVals[0] = 0;

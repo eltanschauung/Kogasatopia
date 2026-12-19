@@ -211,6 +211,7 @@ bool Stocks_Sound(int client, const char[] sSound)
 	if(g_eMuteNextResupply.Test(client) && StrEqual(sSound, "items/regenerate.wav"))
 	{
 		g_eMuteNextResupply.Unset(client);
+		RefreshRtdHooks(client);
 		return false;
 	}
 
@@ -449,6 +450,7 @@ stock void ForceResupplyCrude(const int client, const float fPos[3])
 		return;
 
 	g_eMuteNextResupply.Set(client);
+	RefreshRtdHooks(client);
 	KILL_ENT_IN(iResupply,0.1); // 0.0 (next frame) doesn't work sometimes
 
 	SetEntPropEnt(iResupply, Prop_Send, "m_hOwnerEntity", client);

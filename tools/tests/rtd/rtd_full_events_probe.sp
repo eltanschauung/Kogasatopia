@@ -51,12 +51,12 @@ public void RTD_Full_EntityCreated(int entity, const char[] classname)
 }
 public void RTD_Full_ConditionAdded(int client, TFCond condition)
 {
-    if (client == 0 && condition == TFCond_CritOnWin)
+    if (client == 1 && !IsClientConnected(client))
         g_Added++;
 }
 public void RTD_Full_ConditionRemoved(int client, TFCond condition)
 {
-    if (client == 0 && condition == TFCond_CritOnWin)
+    if (client == 1 && !IsClientConnected(client))
         g_Removed++;
 }
 public Action RTD_Full_PlayerRunCmd(int client, int &buttons, int &impulse,
@@ -100,6 +100,14 @@ void SetInterest(Handle bridge, int client, int flags)
     Call_Finish();
 }
 
+void SendCondition(Handle bridge, const char[] callback, TFCond condition)
+{
+    Call_StartFunction(bridge, GetFunctionByName(bridge, callback));
+    Call_PushCell(1);
+    Call_PushCell(condition);
+    Call_Finish();
+}
+
 public Action TestLoadedBridge(Handle timer)
 {
     Handle bridge = FindPluginByFile(TEST_BRIDGE);
@@ -129,16 +137,20 @@ public Action TestLoadedBridge(Handle timer)
     Call_PushString("probe_dummy");
     Call_Finish();
     Check(g_Entities == before + 1);
-    Call_StartFunction(bridge, GetFunctionByName(bridge, "TF2_OnConditionAdded"));
-    Call_PushCell(0);
-    Call_PushCell(TFCond_CritOnWin);
-    Call_Finish();
+    SendCondition(bridge, "TF2_OnConditionAdded", TFCond_CritOnWin);
+    SendCondition(bridge, "TF2_OnConditionRemoved", TFCond_CritOnWin);
+    Check(g_Added == 0 && g_Removed == 0);
+    SendCondition(bridge, "TF2_OnConditionAdded", TFCond_Cloaked);
     Check(g_Added == 1);
-    Call_StartFunction(bridge, GetFunctionByName(bridge, "TF2_OnConditionRemoved"));
-    Call_PushCell(0);
-    Call_PushCell(TFCond_CritOnWin);
-    Call_Finish();
+    SendCondition(bridge, "TF2_OnConditionRemoved", TFCond_Ubercharged);
     Check(g_Removed == 1);
+    SetInterest(bridge, 1, 2 | 4);
+    SendCondition(bridge, "TF2_OnConditionAdded", TFCond_CritOnWin);
+    SendCondition(bridge, "TF2_OnConditionRemoved", TFCond_CritOnWin);
+    Check(g_Added == 2 && g_Removed == 2);
+    SetInterest(bridge, 1, 0);
+    SendCondition(bridge, "TF2_OnConditionRemoved", TFCond_CritOnWin);
+    Check(g_Removed == 2);
 
     int buttons = 5, impulse = 7, weapon = 3;
     float velocity[3] = {1.0, 2.0, 3.0};

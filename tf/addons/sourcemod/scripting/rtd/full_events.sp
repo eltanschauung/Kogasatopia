@@ -3,13 +3,14 @@
 
 #include <sourcemod>
 #include <tf2>
+#include "macros.sp"
 
 // Optional implementation detail of rtd.smx, not an independently enabled perk
 // plugin. It lives in plugins/disabled and is loaded only for full RTD maps.
 native Handle RTD2_GetRuntimeOwner();
 
 Handle g_Core;
-bool g_Input[MAXPLAYERS + 1];
+int g_Interest[MAXPLAYERS + 1];
 bool g_Entities;
 bool g_Homing;
 Function g_Frame = INVALID_FUNCTION;
@@ -54,7 +55,7 @@ public void OnPluginStart()
 	Function interest = GetFunctionByName(g_Core, "RTD_Full_Interest");
 	for (int client = 0; client <= MaxClients; client++)
 	{
-		int flags = 3; // Backward compatible with older cores.
+		int flags = -1; // Backward compatible with older cores.
 		if (interest != INVALID_FUNCTION)
 		{
 			Call_StartFunction(g_Core, interest);
@@ -73,7 +74,7 @@ public void RTD_SetInterest(int client, int flags)
 		g_Homing = (flags & 2) != 0;
 	}
 	else
-		g_Input[client] = (flags & 1) != 0;
+		g_Interest[client] = flags;
 }
 
 public void OnGameFrame()
@@ -105,18 +106,25 @@ void DispatchCondition(Function callback, int client, TFCond condition)
 
 public void TF2_OnConditionAdded(int client, TFCond condition)
 {
-	DispatchCondition(g_ConditionAdded, client, condition);
+	// Godmode annotations observe spy transitions for all clients.
+	if (client == 0 || (g_Interest[client] & RTD_ADD_COND)
+		|| condition == TFCond_Cloaked || condition == TFCond_Disguised)
+		DispatchCondition(g_ConditionAdded, client, condition);
 }
 
 public void TF2_OnConditionRemoved(int client, TFCond condition)
 {
-	DispatchCondition(g_ConditionRemoved, client, condition);
+	// Full Ubercharge can extend a charge on a non-roller.
+	if (client == 0 || (g_Interest[client] & RTD_REMOVE_COND)
+		|| condition == TFCond_Cloaked || condition == TFCond_Disguised
+		|| condition == TFCond_Ubercharged || condition == TFCond_Kritzkrieged || condition == TFCond_MegaHeal)
+		DispatchCondition(g_ConditionRemoved, client, condition);
 }
 
 public Action OnPlayerRunCmd(int client, int &buttons, int &impulse,
 	float velocity[3], float angles[3], int &weapon)
 {
-	if (!g_Input[client])
+	if (!(g_Interest[client] & RTD_INPUT))
 		return Plugin_Continue;
 	Action result = Plugin_Continue;
 	Call_StartFunction(g_Core, g_RunCmd);
@@ -133,6 +141,8 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse,
 public Action TF2_CalcIsAttackCritical(int client, int weapon,
 	char[] weaponName, bool &critical)
 {
+	if (client > 0 && !(g_Interest[client] & RTD_CRIT))
+		return Plugin_Continue;
 	Action result = Plugin_Continue;
 	Call_StartFunction(g_Core, g_Critical);
 	Call_PushCell(client);
