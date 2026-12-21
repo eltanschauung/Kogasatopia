@@ -46,18 +46,26 @@ Without that API, the normal timeout applies. Spectator/kick timeouts are unchan
 
 ## Initial placement
 
-OnClientPutInServer latches the 30-second map-start window. Inside it, a new
-gameplay button press or sustained mouse movement is required before admission.
-Time alone never releases those clients. Later arrivals join without that check.
-Returning spectators are restored by engine user ID and excluded from activity
-autoqueue until they explicitly join. The map transition uses team events
-because SourceMod disconnects clients before OnMapEnd.
+During the first 30 seconds of a map, unassigned humans need gameplay input
+or a team request. OnPlayerRunCmdPre captures held buttons and combinations
+from the first command, before other plugins can consume them. Scoreboard alone
+and the initial cursor recenter do not count. Sustained mouse movement does.
+After five seconds without input the team menu opens. Late input still works.
+Later arrivals retain automatic placement.
 
-The server picks the smaller available team including reservations and randomizes
-ties. Both immediate admission and queue promotion use jointeam and leave TF2's
-class selection panel open for the player. An early
+The server chooses the smaller team including reservations, randomizing ties.
+A failed placement gets up to three automatic attempts within 12 seconds,
+including an autoteam fallback. Requests wait for configuration and team
+balancing. On exhaustion, show the team menu and log the failure. A dead
+newcomer with no selected class gets one class panel reminder after 2.5 seconds.
+Use `!stuckspec` to request admission or reopen a missing class panel.
+
+Engine user IDs distinguish returning spectators from temporary queue waiters
+before disconnect cleanup. Explicit spectator requests cancel retries.
+Manual and automatic joins obey the same queue and capacity checks. An early
 auto-queued player idle for 15 seconds at promotion stays in spectator.
-Loading the plugin mid-map does not reassign existing players.
+Reloading does not reassign existing players. Unassigned humans can resume
+with fresh input.
 
 ## Compatibility
 

@@ -1,6 +1,6 @@
 // Class Limits is compiled as an internal WhaleScramble module. Its public
 // convar and command names remain unchanged for configuration compatibility.
-#define CLASSLIMITS_VERSION "1.0.2"
+#define CLASSLIMITS_VERSION "1.1.0"
 #define CLASSLIMITS_STATS_INTERVAL 180.0
 #define CLASSLIMITS_CONFIG "configs/classlimits.cfg"
 #define CLASS_AVAILABILITY_REQUEST_LIFETIME 240
@@ -43,11 +43,11 @@ Handle g_hClassStatsTimer = null;
 Handle g_hClassStateTimer = null;
 StringMap g_ClassBans = null;
 #include "persistent_immunity.sp"
-bool g_bOverhealDisabled = false;
-bool g_bOverhealUpdateQueued = false;
+bool g_bOverhealOverride = false;
+bool g_bClassPopulationUpdateQueued = false;
 bool g_bOverhealWarningShown[MAXPLAYERS + 1];
 bool g_bMedicImbalanceActive = false;
-bool g_bMedicImbalanceDisabledAlertShown = false;
+bool g_bMedicReductionAlertShown = false;
 bool g_bMedicImbalanceReturnedAlertShown = false;
 float g_fEnabledMaxHealthBoost = 1.5;
 DynamicDetour g_hStartHealingTarget = null;
@@ -65,6 +65,104 @@ static const char g_ClassSuffixes[TF_CLASS_ENGINEER + 1][12] = {
 char g_sSounds[TF_CLASS_ENGINEER + 1][24] = {"", "vo/scout_no03.mp3",   "vo/sniper_no04.mp3", "vo/soldier_no01.mp3",
                                 "vo/demoman_no03.mp3", "vo/medic_no03.mp3",  "vo/heavy_no02.mp3",
                                 "vo/pyro_no01.mp3",    "vo/spy_no02.mp3",    "vo/engineer_no03.mp3"};
+
+float g_HeavyPenalty;
+float g_SentryScale = 1.0;
+ConVar g_SentryDistance, g_SentryOverride;
+
+// Full penalty at or below low, zero at high. Zero threshold disables the rule.
+static float PopulationPenalty(int humans, int low, int high, float maximum)
+{
+    if (high <= 0 || humans >= high) return 0.0;
+    if (humans <= low) return maximum;
+    return maximum * float(high - humans) / float(high - low);
+}
+
+// Weapons owns the map's base convars. Only change the native effective range.
+// Reapply on the existing class timer in case Weapons reloaded or reset the hook.
+static void ApplyPopulationRange(float scale)
+{
+    if (g_SentryDistance == null || g_SentryOverride == null)
+    {
+        g_SentryDistance = FindConVar("sm_tf2_sentry_newtarget_dist");
+        g_SentryOverride = FindConVar("sm_tf2_sentry_newtarget_enable");
+        if (g_SentryDistance == null || g_SentryOverride == null) return;
+        g_SentryDistance.AddChangeHook(OnSentryRangeChanged);
+        g_SentryOverride.AddChangeHook(OnSentryRangeChanged);
+    }
+    bool custom = g_SentryOverride.BoolValue;
+    float base = custom ? g_SentryDistance.FloatValue : 1100.0; // TF2 SENTRY_MAX_RANGE
+    TF2SentryNewTarget_SetDistance(base * scale);
+    TF2SentryNewTarget_SetEnabled(custom || scale < 1.0);
+}
+
+public void OnSentryRangeChanged(ConVar cvar, const char[] oldValue, const char[] newValue)
+{
+    // Run after Weapons' own settings callback, regardless of plugin load order.
+    QueueClassPopulationUpdate();
+}
+
+static bool IsSentrySource(int entity)
+{
+    if (entity <= MaxClients || !IsValidEntity(entity)) return false;
+    char name[32];
+    return GetEntityClassname(entity, name, sizeof(name))
+        && (StrEqual(name, "obj_sentrygun") || StrEqual(name, "tf_projectile_sentryrocket"));
+}
+
+static void ClassLimits_HookPlayerDamage(int client)
+{
+    SDKHook(client, SDKHook_OnTakeDamageAlive, ClassLimits_OnDamage);
+}
+
+static void ClassLimits_InitPopulationDamage()
+{
+    // Cover existing players and damageable objectives on a mid-map reload.
+    for (int client = 1; client <= MaxClients; client++)
+    {
+        if (IsClientInGame(client))
+            ClassLimits_HookPlayerDamage(client);
+    }
+
+    char classname[64];
+    for (int entity = MaxClients + 1; entity < GetMaxEntities(); entity++)
+    {
+        if (IsValidEntity(entity) && GetEntityClassname(entity, classname, sizeof(classname)))
+            ClassLimits_OnEntityCreated(entity, classname);
+    }
+}
+
+void ClassLimits_OnEntityCreated(int entity, const char[] classname)
+{
+    if (StrEqual(classname, "obj_sentrygun") || StrEqual(classname, "obj_dispenser")
+        || StrEqual(classname, "obj_teleporter") || StrEqual(classname, "obj_attachment_sapper")
+        || StrEqual(classname, "headless_hatman") || StrEqual(classname, "eyeball_boss")
+        || StrEqual(classname, "merasmus"))
+    {
+        SDKHook(entity, SDKHook_OnTakeDamage, ClassLimits_OnDamage);
+    }
+}
+
+public Action ClassLimits_OnDamage(int victim, int &attacker, int &inflictor, float &damage, int &damagetype)
+{
+    if (damage <= 0.0 || (g_HeavyPenalty == 0.0 && g_SentryScale == 1.0))
+        return Plugin_Continue;
+
+    // Sentry bullets and rockets can credit the builder as attacker.
+    float scale = 1.0;
+    if (g_SentryScale < 1.0 && (IsSentrySource(inflictor)
+        || (attacker != inflictor && IsSentrySource(attacker))))
+        scale = g_SentryScale;
+    else if (g_HeavyPenalty > 0.0 && attacker != victim && Client_IsInGame(attacker)
+        && TF2_GetPlayerClass(attacker) == TFClass_Heavy)
+        scale -= g_HeavyPenalty;
+
+    if (g_HeavyPenalty > 0.0 && Client_IsInGame(victim) && TF2_GetPlayerClass(victim) == TFClass_Heavy)
+        scale *= 1.0 + g_HeavyPenalty;
+    if (scale == 1.0) return Plugin_Continue;
+    damage *= scale;
+    return Plugin_Changed;
+}
 
 void ClassLimits_OnPluginStart()
 {
@@ -89,7 +187,7 @@ void ClassLimits_OnPluginStart()
     g_hDisableOverhealMedicImbalance = CreateConVar(
         "disable_overheal_medic_imbalance",
         "1",
-        "Disable overheal while exactly one team has a Medic.",
+        "Limit bonus overheal to one third while exactly one human Medic is playing.",
         _,
         true,
         0.0,
@@ -109,7 +207,7 @@ void ClassLimits_OnPluginStart()
     g_hRestrictHeaviesPcount = CreateConVar(
         "restrict_heavies_pcount",
         "0",
-        "If above 0, restrict Heavy to 0 while human playercount is below this value.",
+        "Heavy deals 33% less and takes 33% more through 12 humans, fading to normal at this count. 0 disables scaling.",
         _,
         true,
         0.0
@@ -128,8 +226,10 @@ void ClassLimits_OnPluginStart()
         g_fEnabledMaxHealthBoost = g_hMaxHealthBoost.FloatValue;
     }
 
-    g_hDisableOverhealPcount.AddChangeHook(OnOverhealPopulationThresholdChanged);
-    g_hDisableOverhealMedicImbalance.AddChangeHook(OnOverhealPopulationThresholdChanged);
+    g_hEnabled.AddChangeHook(OnClassPopulationSettingChanged);
+    g_hRestrictHeaviesPcount.AddChangeHook(OnClassPopulationSettingChanged);
+    g_hDisableOverhealPcount.AddChangeHook(OnClassPopulationSettingChanged);
+    g_hDisableOverhealMedicImbalance.AddChangeHook(OnClassPopulationSettingChanged);
     for (int classId = TF_CLASS_SCOUT; classId <= TF_CLASS_ENGINEER; classId++)
     {
         char cvarName[32];
@@ -151,6 +251,7 @@ void ClassLimits_OnPluginStart()
     RegConsoleCmd("sm_cl",          Command_ShowClassLimits, "Show current class limits.");
     RegAdminCmd("sm_classlimits_historical", Command_RecordClassPopularityHistorical, ADMFLAG_GENERIC, "Record a daily class popularity snapshot.");
 
+    ClassLimits_InitPopulationDamage();
     g_hClassStatsTimer = CreateTimer(CLASSLIMITS_STATS_INTERVAL, Timer_RecordClassStats, _, TIMER_REPEAT);
     g_hClassStateTimer = CreateTimer(3.0, Timer_UpdateClassState, _, TIMER_REPEAT);
 }
@@ -164,10 +265,10 @@ void ClassLimits_RegisterOptionalNatives()
 void ClassLimits_OnMapStart()
 {
     g_bMedicImbalanceActive = false;
-    g_bMedicImbalanceDisabledAlertShown = false;
+    g_bMedicReductionAlertShown = false;
     g_bMedicImbalanceReturnedAlertShown = false;
     ClearAllClassAvailabilityRequests();
-    QueueOverhealStateUpdate();
+    QueueClassPopulationUpdate();
     for (int client = 1; client <= MaxClients; client++)
     {
         g_bOverhealWarningShown[client] = false;
@@ -184,6 +285,7 @@ void ClassLimits_OnMapStart()
 
 void ClassLimits_OnPluginEnd()
 {
+    if (g_SentryDistance != null && g_SentryOverride != null) ApplyPopulationRange(1.0);
     RestoreOverheal();
     if (g_hStartHealingTarget != null)
     {
@@ -209,19 +311,20 @@ void ClassLimits_OnPluginEnd()
 
 void ClassLimits_OnClientPutInServer(int client)
 {
+    ClassLimits_HookPlayerDamage(client);
     g_iClass[client]                 = TF_CLASS_UNKNOWN;
     g_bForcedRespawn[client]         = false;
     g_iForcedRespawnAttempts[client] = 0;
     g_bOverhealWarningShown[client]   = false;
     ClearClassAvailabilityRequest(client);
-    QueueOverhealStateUpdate();
+    QueueClassPopulationUpdate();
 }
 
 void ClassLimits_OnClientDisconnect(int client)
 {
     g_bOverhealWarningShown[client] = false;
     ClearClassAvailabilityRequest(client);
-    QueueOverhealStateUpdate();
+    QueueClassPopulationUpdate();
 }
 
 public Action Timer_RecordClassStats(Handle timer, any data)
@@ -256,7 +359,7 @@ public Action Timer_RecordClassStats(Handle timer, any data)
 public Action Timer_UpdateClassState(Handle timer, any data)
 {
     EnforceClassPopulationLimits();
-    UpdateOverhealState();
+    UpdateClassPopulationState();
     CheckPendingClassAvailability();
     return Plugin_Continue;
 }
@@ -368,7 +471,7 @@ void ClassLimits_OnConfigsExecuted()
 {
     LoadClassBans();
     UpdateGameModeName();
-    UpdateOverhealState();
+    UpdateClassPopulationState();
     EnforceClassPopulationLimits();
 }
 
@@ -377,12 +480,11 @@ public Action ClassLimits_JoinClass(int client, const char[] command, int args)
     if (client <= 0 || !IsClientInGame(client) || !g_hEnabled.BoolValue || args < 1)
         return Plugin_Continue;
     if (ClassLimits_IsPersistentlyImmune(client)) return Plugin_Continue;
-    char name[32];GetCmdArg(1, name, sizeof(name));
-    int classId = TF_CLASS_UNKNOWN;
-    if (StrEqual(name, "heavyweapons", false) || StrEqual(name, "heavy", false)) classId = TF_CLASS_HEAVY;
-    else if (StrEqual(name, "medic", false)) classId = TF_CLASS_MEDIC;
-    if (!IsClassPopulationRestricted(classId)) return Plugin_Continue;
-    NotifyClassRestricted(client, classId, 0);
+    char name[32];
+    GetCmdArg(1, name, sizeof(name));
+    if (!StrEqual(name, "medic", false) || !IsClassPopulationRestricted(TF_CLASS_MEDIC))
+        return Plugin_Continue;
+    NotifyClassRestricted(client, TF_CLASS_MEDIC, 0);
     return Plugin_Handled;
 }
 
@@ -460,7 +562,7 @@ public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast
 
 public void Event_PlayerTeam(Event event, const char[] name, bool dontBroadcast)
 {
-    QueueOverhealStateUpdate();
+    QueueClassPopulationUpdate();
 
     int iClient = GetClientOfUserId(event.GetInt("userid"));
     int iTeam   = event.GetInt("team");
@@ -538,7 +640,7 @@ static bool IsClientClassRestricted(int client, int team, int classId, int &limi
     if (ClassLimits_IsPersistentlyImmune(client)) return false;
 
     // Population bans are absolute for automatic/admin immunity. Otherwise every zero-score player is a
-    // top scorer at round start and can bypass a configured Heavy ban.
+    // top scorer at round start and can bypass a configured population ban.
     if (IsClientClassBanned(client, classId) || IsClassPopulationRestricted(classId))
     {
         limitOut = 0;
@@ -629,9 +731,9 @@ public MRESReturn StartHealingTarget_Pre(int weapon, DHookParam parameters)
     return MRES_Ignored;
 }
 
-public void OnOverhealPopulationThresholdChanged(ConVar convar, const char[] oldValue, const char[] newValue)
+public void OnClassPopulationSettingChanged(ConVar convar, const char[] oldValue, const char[] newValue)
 {
-    UpdateOverhealState();
+    UpdateClassPopulationState();
 }
 
 public void OnClassLimitChanged(ConVar convar, const char[] oldValue, const char[] newValue)
@@ -670,20 +772,32 @@ public void OnClassLimitChanged(ConVar convar, const char[] oldValue, const char
     }
 }
 
-static void QueueOverhealStateUpdate()
+static void QueueClassPopulationUpdate()
 {
-    if (g_bOverhealUpdateQueued)
+    if (g_bClassPopulationUpdateQueued)
     {
         return;
     }
 
-    g_bOverhealUpdateQueued = true;
-    RequestFrame(Frame_UpdateOverhealState);
+    g_bClassPopulationUpdateQueued = true;
+    RequestFrame(Frame_UpdateClassPopulationState);
 }
 
-public void Frame_UpdateOverhealState(any data)
+public void Frame_UpdateClassPopulationState(any data)
 {
-    g_bOverhealUpdateQueued = false;
+    g_bClassPopulationUpdateQueued = false;
+    UpdateClassPopulationState();
+}
+
+static void UpdateClassPopulationState()
+{
+    // Refresh on roster/config changes and the existing reconciliation timer, never per hit.
+    int humans = DGM_RealPlayerCount();
+    g_HeavyPenalty = g_hEnabled.BoolValue
+        ? PopulationPenalty(humans, 12, g_hRestrictHeaviesPcount.IntValue, 0.33) : 0.0;
+    g_SentryScale = 1.0 - PopulationPenalty(humans, 8, 16, 0.66);
+    ApplyPopulationRange(g_SentryScale);
+
     UpdateOverhealState();
 }
 
@@ -701,76 +815,62 @@ static void UpdateOverhealState()
     bool populationDisabled = threshold > 0
         && GetReliableGameplayHumanClientCount(playerCount)
         && playerCount < threshold;
-    bool redHasMedic;
-    bool bluHasMedic;
-    bool medicImbalanceDisabled = IsMedicImbalanceOverhealDisabled(redHasMedic, bluHasMedic);
-    bool medicImbalanceEnded = g_bMedicImbalanceActive && !medicImbalanceDisabled;
-    g_bMedicImbalanceActive = medicImbalanceDisabled;
+    int red = CountHumanMedics(TF_TEAM_RED);
+    int blu = CountHumanMedics(TF_TEAM_BLU);
+    bool reduced = !populationDisabled && g_hDisableOverhealMedicImbalance.BoolValue && red + blu == 1;
+    bool wasReduced = g_bMedicImbalanceActive;
+    g_bMedicImbalanceActive = reduced;
 
-    bool shouldDisable = populationDisabled || medicImbalanceDisabled;
-
-    if (shouldDisable)
-    {
-        if (!g_bOverhealDisabled)
-        {
-            g_fEnabledMaxHealthBoost = g_hMaxHealthBoost.FloatValue;
-            g_hMaxHealthBoost.SetFloat(1.0);
-            g_bOverhealDisabled = true;
-        }
-
-        if (medicImbalanceDisabled)
-        {
-            AlertMedicsOverhealDisabledByImbalance();
-        }
-        return;
-    }
-
-    if (g_bOverhealDisabled)
-    {
-        RestoreOverheal();
-    }
-    else
+    if (!g_bOverhealOverride)
     {
         g_fEnabledMaxHealthBoost = g_hMaxHealthBoost.FloatValue;
     }
 
-    if (medicImbalanceEnded && redHasMedic && bluHasMedic)
+    if (populationDisabled || reduced)
+    {
+        // Preserve base health and scale only the bonus, always from the saved cap.
+        float cap = populationDisabled ? 1.0 : 1.0 + (g_fEnabledMaxHealthBoost - 1.0) / 3.0;
+        if (g_hMaxHealthBoost.FloatValue != cap)
+        {
+            g_hMaxHealthBoost.SetFloat(cap);
+        }
+        g_bOverhealOverride = true;
+        if (reduced)
+        {
+            AlertMedicsOverhealReduced();
+        }
+        return;
+    }
+
+    RestoreOverheal();
+    if (wasReduced && red > 0 && blu > 0)
     {
         AlertMedicsOverhealReturned();
     }
 }
 
-static bool IsMedicImbalanceOverhealDisabled(bool &redHasMedic, bool &bluHasMedic)
+static int CountHumanMedics(int team)
 {
-    redHasMedic = TeamHasHumanMedic(TF_TEAM_RED);
-    bluHasMedic = TeamHasHumanMedic(TF_TEAM_BLU);
-    return g_hDisableOverhealMedicImbalance.BoolValue && redHasMedic != bluHasMedic;
-}
-
-static bool TeamHasHumanMedic(int team)
-{
+    int count;
     for (int client = 1; client <= MaxClients; client++)
     {
-        if (IsClientInGame(client)
-            && !IsFakeClient(client)
-            && GetClientTeam(client) == team
-            && TF2_GetPlayerClass(client) == TFClass_Medic)
+        if (IsClientInGame(client) && !IsFakeClient(client)
+            && GetClientTeam(client) == team && TF2_GetPlayerClass(client) == TFClass_Medic)
         {
-            return true;
+            count++;
         }
     }
-
-    return false;
+    return count;
 }
 
-static void AlertMedicsOverhealDisabledByImbalance()
+static void AlertMedicsOverhealReduced()
 {
-    if (g_bMedicImbalanceDisabledAlertShown)
+    if (g_bMedicReductionAlertShown)
     {
         return;
     }
 
-    g_bMedicImbalanceDisabledAlertShown = true;
+    g_bMedicReductionAlertShown = true;
     for (int medic = 1; medic <= MaxClients; medic++)
     {
         if (IsClientInGame(medic)
@@ -778,7 +878,7 @@ static void AlertMedicsOverhealDisabledByImbalance()
             && GetClientTeam(medic) >= TF_TEAM_RED
             && TF2_GetPlayerClass(medic) == TFClass_Medic)
         {
-            CPrintToChat(medic, "{green}[Server]{default} Overheal is disabled when the enemy team has no Medics, sit tight!");
+            CPrintToChat(medic, "%s", "Overheal is reduced to 33% when only one {gold}Medic{d} is in the match, sit tight!");
         }
     }
 }
@@ -805,13 +905,13 @@ static void AlertMedicsOverhealReturned()
 
 static void RestoreOverheal()
 {
-    if (!g_bOverhealDisabled || g_hMaxHealthBoost == null)
+    if (!g_bOverhealOverride || g_hMaxHealthBoost == null)
     {
         return;
     }
 
     g_hMaxHealthBoost.SetFloat(g_fEnabledMaxHealthBoost);
-    g_bOverhealDisabled = false;
+    g_bOverhealOverride = false;
 }
 
 static bool IsClassPopulationRestricted(int classId)
@@ -825,19 +925,11 @@ static bool GetClassPopulationRestrictionState(int classId, int &currentPlayers,
     currentPlayers = 0;
     threshold = 0;
 
-    ConVar restrictionCvar = null;
-    if (classId == TF_CLASS_HEAVY)
-        restrictionCvar = g_hRestrictHeaviesPcount;
-    else if (classId == TF_CLASS_MEDIC)
-        restrictionCvar = g_hRestrictMedicsPcount;
-
-    if (restrictionCvar == null)
+    if (classId != TF_CLASS_MEDIC || g_hRestrictMedicsPcount == null)
         return false;
 
-    // Count the real playing humans directly, including the first one or two.
-    // SourceTV, spectators and connecting slots must not disable this check.
-    currentPlayers = GetHumanTeamClientCount(TF_TEAM_RED) + GetHumanTeamClientCount(TF_TEAM_BLU);
-    threshold = restrictionCvar.IntValue;
+    currentPlayers = DGM_RealPlayerCount();
+    threshold = g_hRestrictMedicsPcount.IntValue;
     return threshold > 0 && currentPlayers < threshold;
 }
 

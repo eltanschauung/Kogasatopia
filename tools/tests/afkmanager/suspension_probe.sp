@@ -1,7 +1,7 @@
 #pragma semicolon 1
 #pragma newdecls required
 #include <sourcemod>
-int clears, pendingClears, cancels, resets, schedules, failures;
+int releases, clears, pendingClears, cancels, resets, schedules, failures;
 
 enum struct Toggle {
     int IntValue;
@@ -20,6 +20,7 @@ int population, limit = 24;
 bool SpecQueue_IsPluginEnabled() { return enabled; }
 int SpecQueue_GetPlayingLimit() { return limit; }
 int SpecQueue_CountQueueHumans() { return population; }
+void FirstJoin_ReleaseQueue() { releases++; }
 void SpecQueue_CancelPlayerChangeChecks() { cancels++; }
 void SpecQueue_ClearAllPendingJoins() { pendingClears++; }
 void SpecQueue_ResetAutoQueueActivityBaselines() { resets++; }
@@ -40,11 +41,11 @@ public void OnPluginStart() {
     SpecQueue_UpdateQueueSuspension();
     Check(!g_bSpecQueueSuspended);
     SpecQueue_Cmd_StopQueue(0, 0);
-    Check(g_bSpecQueueSuspended && clears == 1 && pendingClears == 1 && cancels == 1);
+    Check(g_bSpecQueueSuspended && releases == 1 && clears == 1 && pendingClears == 1 && cancels == 1);
     SpecQueue_UpdateQueueSuspension();
     Check(g_bSpecQueueSuspended);
     SpecQueue_Cmd_StopQueue(0, 0);
-    Check(clears == 1);
+    Check(releases == 1 && clears == 1);
     population = 25;
     SpecQueue_UpdateQueueSuspension();
     Check(g_bSpecQueueSuspended);
@@ -53,7 +54,7 @@ public void OnPluginStart() {
     Check(!g_bSpecQueueSuspended && resets == 1 && schedules == 1);
     population = 28;
     SpecQueue_UpdateQueueSuspension();
-    Check(g_bSpecQueueSuspended && clears == 2);
+    Check(g_bSpecQueueSuspended && releases == 2 && clears == 2);
     population = 23;
     SpecQueue_UpdateQueueSuspension();
     Check(!g_bSpecQueueSuspended);

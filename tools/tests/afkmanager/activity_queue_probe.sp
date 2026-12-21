@@ -2,6 +2,7 @@
 #pragma newdecls required
 #include <sourcemod>
 #include <tf2_stocks>
+#include <sdktools>
 #undef REQUIRE_PLUGIN
 #include <afkmanager>
 
@@ -207,6 +208,42 @@ void AFK_MoveToSpectator(int client, float time) {
 public Action RunProbe(int client, int args) {
     assertions = failures = 0;
     CheckLiveNative();
+
+    ResetScenario();
+    int mouse[2];
+    s_Pending[1] = true;
+    s_Preserve[1] = false;
+    s_Queued[1] = false;
+    s_PreviousButtons[1] = -1;
+    s_LastIntent[1] = s_MouseSince[1] = 0.0;
+    mouse[0] = 500;
+    FirstJoin_Input(1, IN_SCORE, mouse);
+    Check(s_LastIntent[1] == 0.0, "scoreboard and initial cursor recenter are idle");
+    mouse[0] = 0;
+    s_PreviousButtons[1] = -1;
+    FirstJoin_Input(1, IN_FORWARD, mouse);
+    Check(s_LastIntent[1] == gProbeTime, "initial held movement counts");
+    gProbeTime += 4.0;
+    FirstJoin_Input(1, IN_FORWARD, mouse);
+    Check(s_LastIntent[1] == gProbeTime, "held movement stays fresh");
+    gProbeTime += 1.0;
+    FirstJoin_Input(1, IN_DUCK | IN_SCORE | IN_ATTACK, mouse);
+    Check(s_LastIntent[1] == gProbeTime, "mixed buttons count");
+    FirstJoin_Input(1, 0, mouse);
+    gProbeTime += 4.0;
+    FirstJoin_Input(1, 0, mouse);
+    Check(s_LastIntent[1] == gProbeTime - 4.0, "intent survives balance delay");
+    mouse[0] = 8;
+    for (int i = 0; i < 3; i++) FirstJoin_Input(1, 0, mouse);
+    Check(s_LastIntent[1] == gProbeTime, "sustained mouse movement counts");
+    gProbeTime += 1.0;
+    s_Preserve[1] = true;
+    FirstJoin_Input(1, IN_JUMP, mouse);
+    SpecQueue_CheckActivity(gProbeTime);
+    Check(s_LastIntent[1] < gProbeTime && !inQueue[1], "preserved spectator stays out");
+    s_Preserve[1] = s_Pending[1] = false;
+    FirstJoin_Input(1, IN_FORWARD, mouse);
+    Check(s_LastIntent[1] < gProbeTime, "cancelled attempts ignore movement");
 
     ResetScenario();
     SpecQueue_CheckActivity(gProbeTime);

@@ -109,7 +109,7 @@ void WhaleScramble_OnPluginStart()
     g_hDisableTfAuto = CreateConVar("sm_whalescramble_disable_tf_auto", "1", "Disable TF2's built-in mp_scrambleteams_auto while WhaleScramble owns auto scrambles.", _, true, 0.0, true, 1.0);
     g_hShortRoundAutoSeconds = CreateConVar("sm_whalescramble_short_round_seconds", "60", "Automatically whale scramble when the previous round duration is under this many seconds. 0 disables.", _, true, 0.0, true, 600.0);
     g_hKothNoCapAuto = CreateConVar("sm_whalescramble_koth_no_cap", "1", "Auto scramble after a full KOTH round if either timer used at most 20% since first capture; fall back to never-captured when timers are unavailable.", _, true, 0.0, true, 1.0);
-    g_hPayloadStompFirstCapSeconds = CreateConVar("sm_whalescramble_pl_firstcap_seconds", "100", "Immediately whale scramble when BLU captures the first payload control point within this many seconds. 0 disables.", _, true, 0.0, true, 600.0);
+    g_hPayloadStompFirstCapSeconds = CreateConVar("sm_whalescramble_pl_firstcap_seconds", "100", "Start a scramble vote when BLU captures the first payload control point within this many seconds. 0 disables.", _, true, 0.0, true, 600.0);
     g_hWinStreakAuto = CreateConVar("sm_whalescramble_win_streak", "2", "Automatically whale scramble after one team wins this many full rounds in a row. 0 disables.", _, true, 0.0, true, 20.0);
     g_hNoSequentialAuto = CreateConVar("sm_whalescramble_no_sequential", "1", "Block auto scrambles from happening in consecutive rounds or more than once in one round.", _, true, 0.0, true, 1.0);
     g_hBalanceMedics = CreateConVar("sm_whalescramble_balance_medics", "1", "After a scramble, give a medic-less team one Medic when the opposing team has more than one.", _, true, 0.0, true, 1.0);
@@ -579,27 +579,27 @@ public Action Timer_CheckPayloadStompFirstCapture(Handle timer)
 
     if (!IsCurrentPayloadGamemode())
     {
-        LogWhaleStat("auto_scramble_decision", "trigger=payload_first_cap|result=skipped|reason=gamemode|threshold=%d", threshold);
+        LogWhaleStat("auto_scramble_decision", "trigger=payload_first_cap|action=vote|result=skipped|reason=gamemode|threshold=%d", threshold);
         return Plugin_Stop;
     }
 
     int interval = DGM_GetRecentControlPointCaptureIntervalSeconds();
     if (interval <= 0 || interval > threshold)
     {
-        LogWhale("Payload first-cap auto scramble skipped: interval=%d threshold=%d.", interval, threshold);
-        LogWhaleStat("auto_scramble_decision", "trigger=payload_first_cap|result=skipped|reason=interval|interval=%d|threshold=%d", interval, threshold);
+        LogWhale("Payload first-cap scramble vote skipped: interval=%d threshold=%d.", interval, threshold);
+        LogWhaleStat("auto_scramble_decision", "trigger=payload_first_cap|action=vote|result=skipped|reason=interval|interval=%d|threshold=%d", interval, threshold);
         return Plugin_Stop;
     }
 
-    if (StartAutoScramble(true))
+    if (StartVote(0, true, false, WhaleVote_Scramble))
     {
-        LogWhale("Payload first-cap auto scramble triggered: interval=%d threshold=%d.", interval, threshold);
-        LogWhaleStat("auto_scramble_decision", "trigger=payload_first_cap|result=triggered|interval=%d|threshold=%d", interval, threshold);
+        LogWhale("Payload first-cap scramble vote started: interval=%d threshold=%d.", interval, threshold);
+        LogWhaleStat("auto_scramble_decision", "trigger=payload_first_cap|action=vote|result=started|interval=%d|threshold=%d", interval, threshold);
     }
     else
     {
-        LogWhale("Payload first-cap auto scramble failed to start: interval=%d threshold=%d.", interval, threshold);
-        LogWhaleStat("auto_scramble_decision", "trigger=payload_first_cap|result=failed|interval=%d|threshold=%d", interval, threshold);
+        LogWhale("Payload first-cap scramble vote failed to start: interval=%d threshold=%d.", interval, threshold);
+        LogWhaleStat("auto_scramble_decision", "trigger=payload_first_cap|action=vote|result=failed|interval=%d|threshold=%d", interval, threshold);
     }
 
     return Plugin_Stop;

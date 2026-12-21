@@ -112,8 +112,8 @@ void AFK_OnClientPutInServer(int client) {
 }
 
 void AFK_OnClientDisconnect(int client) {
+    FirstJoin_Disconnect(client);
     SpecQueue_OnClientDisconnect(client);
-    FirstJoin_Reset(client);
     AFK_ResetClient(client);
 }
 
@@ -170,6 +170,7 @@ void AFK_OnPlayerTeamEvent(Event event) {
     int team = event.GetInt("team");
     TeamBalance_OnClientTeamChanged(client, team);
     FirstJoin_TrackTeam(client, team);
+    FirstJoin_CheckClassLater(client, event.GetInt("oldteam"), team);
     AFK_ResetIdle(client, GetEngineTime());
     if (SpecQueue_IsPlayingTeam(team)) {
         g_AFKClients[client].movedToSpec = false;

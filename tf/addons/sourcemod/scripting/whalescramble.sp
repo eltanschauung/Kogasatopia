@@ -12,6 +12,7 @@
 #include <tf2>
 #include <tf2_stocks>
 #include <weapons_attributes>
+#include <tf2_sentry_newtarget_dist>
 #include <controlpoints>
 #include <morecolors>
 #include <nativevotes>
@@ -46,7 +47,7 @@ native int FilterAlerts_MarkAutobalance(int client);
 native int FilterAlerts_SuppressTeamAlertWindow(float seconds);
 native bool Announcers_IsGroupEnabled(int client, const char[] groupName);
 
-#define PLUGIN_VERSION "5.8.0"
+#define PLUGIN_VERSION "5.10.0"
 
 // DGM state and policy.
 #define DGM_MAX_CONTROL_POINTS 8
@@ -299,6 +300,7 @@ public void OnClientPutInServer(int client)
 
 public void OnEntityCreated(int entity, const char[] classname)
 {
+    ClassLimits_OnEntityCreated(entity, classname);
     HalloweenGimmicksNerf_OnEntityCreated(entity, classname);
 }
 
@@ -342,12 +344,12 @@ public void OnServerExitHibernation()
     AFK_OnServerExitHibernation();
 }
 
-public Action OnPlayerRunCmd(int client, int &buttons, int &impulse,
-    float velocity[3], float angles[3], int &weapon, int &subtype,
-    int &cmdnum, int &tickcount, int &seed, int mouse[2])
+// Sample intent before movement plugins filter buttons (e.g. airborne jump).
+public void OnPlayerRunCmdPre(int client, int buttons, int impulse,
+    const float velocity[3], const float angles[3], int weapon, int subtype,
+    int cmdnum, int tickcount, int seed, const int mouse[2])
 {
     AFK_OnPlayerInput(client, buttons, impulse, weapon, mouse);
-    return Plugin_Continue;
 }
 
 public void OnClientSpeaking(int client)

@@ -133,12 +133,16 @@ void SpecQueue_Init() {
     RegConsoleCmd("sm_checkautojoin", SpecQueue_Cmd_CheckAutoJoinQueue, "See the auto join queue.");
     RegConsoleCmd("sm_remove", SpecQueue_Cmd_Spectate, "Move yourself to spectator.");
     RegConsoleCmd("sm_afk", SpecQueue_Cmd_Spectate, "Move yourself to spectator.");
+    RegConsoleCmd("sm_stuckspec", SpecQueue_Cmd_StuckSpec, "Retry automatic team selection from spectator.");
+    RegConsoleCmd("sm_autoteam", SpecQueue_Cmd_StuckSpec, "Retry automatic team selection from spectator.");
     RegConsoleCmd("sm_spec", SpecQueue_Cmd_Spectate, "Move yourself to spectator.");
     RegAdminCmd("sm_stopqueue", SpecQueue_Cmd_StopQueue, ADMFLAG_GENERIC, "Suspend the spectator queue until population reaches the resume limit.");
     RegAdminCmd("sm_noqueue", SpecQueue_Cmd_StopQueue, ADMFLAG_GENERIC, "Suspend the spectator queue until population reaches the resume limit.");
     RegAdminCmd("sm_noq", SpecQueue_Cmd_StopQueue, ADMFLAG_GENERIC, "Suspend the spectator queue until population reaches the resume limit.");
 
     AddCommandListener(SpecQueue_OnClientJoinTeam, "jointeam");
+    AddCommandListener(SpecQueue_OnClientJoinTeam, "autoteam");
+    AddCommandListener(SpecQueue_OnClientJoinTeam, "spectate");
 
     AutoExecConfig(true, "plugin.spec-when-full", "sourcemod");
 }
@@ -411,11 +415,10 @@ void SpecQueue_SetVisibleMaxPlayers() {
     }
 }
 
+#include "teamcatch.sp"
+
 public Action SpecQueue_OnClientJoinTeam(int client, const char[] command, int argc) {
     SpecQueue_UpdateQueueSuspension();
-    if (!SpecQueue_IsPluginOperational()) {
-        return Plugin_Continue;
-    }
     if (client <= 0 || !IsClientInGame(client) || IsFakeClient(client)) {
         return Plugin_Continue;
     }
@@ -426,7 +429,9 @@ public Action SpecQueue_OnClientJoinTeam(int client, const char[] command, int a
 #endif
 
     char team[SQ_BASE_STR_LEN];
-    GetCmdArg(1, team, sizeof(team));
+    if (StrEqual(command, "autoteam", false)) strcopy(team, sizeof(team), SQ_JOIN_TEAM_AUTO);
+    else if (StrEqual(command, "spectate", false)) strcopy(team, sizeof(team), SQ_JOIN_TEAM_SPECTATOR);
+    else GetCmdArg(1, team, sizeof(team));
 
 #if defined DEBUG
     LogMessage("Client %s (user id %d) issued \"jointeam %s\"", clientName, clientUserId, team);
@@ -436,10 +441,35 @@ public Action SpecQueue_OnClientJoinTeam(int client, const char[] command, int a
     bool isClientJoiningSpec = SpecQueue_IsSpectatorTeamRequest(team);
     int requestedTeam = SpecQueue_GetRequestedJoinTeam(team);
     int currentTeam = GetClientTeam(client);
-    bool clientWasPlaying = SpecQueue_IsPlayingTeam(currentTeam);
-    bool putInAutoJoin = g_cvSpecQueueAutoJoin.BoolValue;
     if (isClientJoiningSpec) {
+        FirstJoin_OptOut(client);
         SpecQueue_SuppressActivityAutoQueue(client);
+    } else if (isClientJoiningGame && !SpecQueue_IsPlayingTeam(currentTeam)) {
+        FirstJoin_Request(client);
+        if (!g_bSpecQueueConfigsExecuted || (!SpecQueue_IsPluginOperational() && !TeamBalance_CanAdmitClients()))
+            return Plugin_Handled;
+        // A queued player can retry, but cannot jump the existing FIFO.
+        if (SpecQueue_IsPluginOperational() && g_cvSpecQueueAutoJoin.BoolValue
+            && !g_SpecQueue.IsEmpty() && !SpecQueue_HasPendingJoin(client)) {
+            SpecQueue_PruneWaitQueue();
+            if (!g_SpecQueue.IsEmpty()) {
+                if (!g_SpecQueue.InQueue(client)) {
+                    TeamBalance_MoveToSpectator(client, "join_behind_queue");
+                    SpecQueue_AddClientToWaitQueue(client, "join_behind_queue");
+                }
+                SpecQueue_SchedulePlayerChangeChecks();
+                return Plugin_Handled;
+            }
+        }
+    }
+    if (TeamCatch_WouldUnbalance(currentTeam, requestedTeam)) {
+        return TeamCatch_AutoTeam(client);
+    }
+    if (!SpecQueue_IsPluginOperational()) {
+        return Plugin_Continue;
+    }
+    bool clientWasPlaying = SpecQueue_IsPlayingTeam(currentTeam);
+    if (isClientJoiningSpec) {
 #if defined DEBUG
         LogMessage("Clearing the pending join for %s (user id %d)", clientName, clientUserId);
 #endif
@@ -460,7 +490,31 @@ public Action SpecQueue_OnClientJoinTeam(int client, const char[] command, int a
         SpecQueue_SchedulePlayerChangeChecks();
         return Plugin_Continue;
     }
+    return SpecQueue_CheckAdmission(client, currentTeam, requestedTeam);
+}
+
+public Action SpecQueue_Cmd_StuckSpec(int client, int args) {
+    if (client <= 0 || !IsClientInGame(client) || IsFakeClient(client)) {
+        return Plugin_Handled;
+    }
+    int team = GetClientTeam(client);
+    if (SpecQueue_IsPlayingTeam(team)) {
+        if (!IsPlayerAlive(client) && GetEntProp(client, Prop_Send, "m_iDesiredPlayerClass") == 0)
+            FirstJoin_ShowClass(client);
+        else
+            ReplyToCommand(client, "[Queue] You are already on a playing team.");
+        return Plugin_Handled;
+    }
+    SpecQueue_UpdateQueueSuspension();
+    return TeamCatch_AutoTeam(client);
+}
+
+Action SpecQueue_CheckAdmission(int client, int currentTeam, int requestedTeam) {
+    bool putInAutoJoin = g_cvSpecQueueAutoJoin.BoolValue;
 #if defined DEBUG
+    int clientUserId = GetClientUserId(client);
+    char clientName[MAX_NAME_LENGTH];
+    GetClientName(client, clientName, sizeof(clientName));
     LogMessage("Client %s (user id %d) already has a reservation: %s", clientName, clientUserId, SpecQueue_HasPendingJoin(client) ? "true" : "false");
     LogMessage("Effective players: %d", SpecQueue_GetPlayersInGame() + SpecQueue_GetPendingJoinCount());
     LogMessage("SpecQueue_IsServerFull: %s", SpecQueue_IsServerFull() ? "true" : "false");
@@ -529,6 +583,8 @@ public Action SpecQueue_Cmd_AutoJoin(int client, int args) {
         CReplyToCommand(client, "%t", "SPEC_WHEN_FULL_IN_QUEUE");
         return Plugin_Handled;
     }
+    AFK_RecordActivity(client);
+    FirstJoin_Request(client);
     SpecQueue_AddClientToWaitQueue(client, "joinqueue_command");
     CReplyToCommand(client, "%t", "SPEC_WHEN_FULL_AUTOJOIN_PLACE_QUEUE");
     return Plugin_Handled;
@@ -539,6 +595,7 @@ public Action SpecQueue_Cmd_Spectate(int client, int args) {
         return Plugin_Handled;
     }
 
+    FirstJoin_OptOut(client);
     SpecQueue_SuppressActivityAutoQueue(client, SQ_SPECTATE_QUEUE_IMMUNITY);
     SpecQueue_ClearPendingJoin(client);
     SpecQueue_RemoveClientFromWaitQueue(client, "voluntary_spectator");
@@ -569,6 +626,7 @@ public Action SpecQueue_Cmd_Spectate(int client, int args) {
 
 public Action SpecQueue_Cmd_LeaveAutoJoin(int client, int args) {
     if (SpecQueue_IsQueuedSpectator(client)) {
+        FirstJoin_OptOut(client);
         SpecQueue_SuppressActivityAutoQueue(client);
         SpecQueue_ClearPendingJoin(client);
         SpecQueue_SchedulePlayerChangeChecks();
@@ -898,6 +956,7 @@ void SpecQueue_SetQueueSuspended(bool suspended, const char[] reason) {
     }
     g_bSpecQueueSuspended = suspended;
     if (g_bSpecQueueSuspended) {
+        FirstJoin_ReleaseQueue();
         SpecQueue_CancelPlayerChangeChecks();
         g_SpecQueue.Clear();
         SpecQueue_ClearAllPendingJoins();
@@ -917,6 +976,7 @@ void SpecQueue_ActivatePlugin() {
 }
 
 void SpecQueue_DeactivatePlugin() {
+    FirstJoin_ReleaseQueue();
     SpecQueue_CancelPlayerChangeChecks();
     g_SpecQueue.Clear();
     SpecQueue_ClearAllPendingJoins();
