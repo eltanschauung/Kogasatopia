@@ -18,6 +18,9 @@ void BuildDeathPrefix(int client, char[] deadPrefix, int length)
             strcopy(deadPrefix, length, "{grey}*SPEC*{default} ");
             return;
         }
-        strcopy(deadPrefix, length, "*DIDDY* ");
+        if (Uncle_IsActive())
+            strcopy(deadPrefix, length, "*DEAD* ");
+        else
+            strcopy(deadPrefix, length, "*DIDDY* ");
     }
 }

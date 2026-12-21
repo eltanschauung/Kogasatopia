@@ -5,6 +5,9 @@
 
 #include <sourcemod>
 
+/** True while Uncle mode limits incoming communication for this client. */
+native bool Filters_UncleRestricted(int client);
+
 /** Returns whether a client is redlisted. */
 native bool Filters_IsRedlisted(int client);
 

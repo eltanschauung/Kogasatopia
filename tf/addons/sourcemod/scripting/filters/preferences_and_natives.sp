@@ -445,6 +445,8 @@ public void Filters_OnMemomanChanged(ConVar convar, const char[] oldValue, const
 
 public void OnClientConnected(int client)
 {
+    Uncle_Reset(client);
+    Uncle_RecordAdmission(client);
     MapPopulation_Changed();
     FiltersDeafen_ResetClient(client);
     MuteCheck_ResetClient(client);
@@ -459,12 +461,15 @@ public void OnClientPutInServer(int client)
     Filters_ResetBlacklistChatRateLimit(client);
     Filters_ResetArchivedMessageCooldowns(client);
     Filters_ResetExternalStats(client);
+    Uncle_RecordAdmission(client);
+    Uncle_Check(client);
     // Enforce the partition while this client awaits post-admin assignment.
     Filters_UpdateVoiceOverrides();
 }
 
 public void OnClientDisconnect(int client)
 {
+    Uncle_Reset(client);
     MapPopulation_Changed();
     Filters_ClearDisguise(client);
     MuteCheck_ResetClient(client);

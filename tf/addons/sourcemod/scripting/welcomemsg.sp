@@ -10,6 +10,7 @@
 #define WELCOME_NAME_PLACEHOLDER "[WELCOMEMSG_CLIENT_NAME]"
 
 bool g_HasBeenWelcomed[MAXPLAYERS + 1];
+bool g_ClassNoticeQueued[MAXPLAYERS + 1];
 ConVar g_hUncleCycleState;
 ConVar g_hNewsMode;
 ConVar g_hNewsText;
@@ -27,19 +28,25 @@ public Plugin myinfo = {
     name = "Welcome Message",
     author = "Hombre",
     description = "Welcome message & server info plugin for Kogasatopia, very specific",
-    version = "2.01",
+    version = "2.02",
     url = "https://kogasa.tf"
 };
 
 public APLRes AskPluginLoad2(Handle self, bool late, char[] error, int maxlen)
 {
     MarkNativeAsOptional("Filters_GetChatName");
+    MarkNativeAsOptional("Filters_UncleRestricted");
     return APLRes_Success;
 }
 
 public void OnPluginStart()
 {
     HookEvent("player_spawn", Event_PlayerSpawn);
+    HookEvent("player_changeclass", Event_ClassSelected);
+    // A live reload must not repeat welcomes on the next respawn.
+    for (int i = 1; i <= MaxClients; i++)
+        if (IsClientInGame(i) && GetClientTeam(i) >= 2 && GetEntProp(i, Prop_Send, "m_iClass") > 0)
+            g_HasBeenWelcomed[i] = g_ClassNoticeQueued[i] = true;
     g_hUncleCycleState = FindConVar("uncle_cycle_active");
     g_hNewsMode = CreateConVar("sm_wsmg_newsmode", "0", "Use g_WelcomeMsgGit instead of g_WelcomeMsg for welcome/news output.", _, true, 0.0, true, 1.0);
     g_hNewsText = CreateConVar("sm_wsmg_news", "", "News line used by the welcome message and !news.");
@@ -81,14 +88,68 @@ static const char g_UncleWelcomeMsg[][] = {
 public void OnClientPutInServer(int client)
 {
     if (client > 0 && client <= MaxClients)
+    {
         g_HasBeenWelcomed[client] = false;
+        g_ClassNoticeQueued[client] = false;
+    }
+}
+
+static bool IsUncleRestricted(int client)
+{
+    return GetFeatureStatus(FeatureType_Native, "Filters_UncleRestricted") == FeatureStatus_Available
+        && Filters_UncleRestricted(client);
+}
+
+public void Event_ClassSelected(Event event, const char[] name, bool dontBroadcast)
+{
+    QueueClassNotice(GetClientOfUserId(event.GetInt("userid")));
+}
+
+// A class change and the first playable spawn can arrive in either order.
+static void QueueClassNotice(int client)
+{
+    if (!client || !IsClientInGame(client) || g_ClassNoticeQueued[client]
+        || GetClientTeam(client) < 2 || !IsUncleRestricted(client))
+        return;
+
+    g_ClassNoticeQueued[client] = true;
+    CreateTimer(1.0, Timer_ClassNotice, GetClientSerial(client), TIMER_FLAG_NO_MAPCHANGE);
+}
+
+public Action Timer_ClassNotice(Handle timer, any serial)
+{
+    int client = GetClientFromSerial(serial);
+    if (!client || !IsClientInGame(client))
+        return Plugin_Stop;
+
+    if (GetClientTeam(client) < 2 || !IsUncleRestricted(client)
+        || (GetEntProp(client, Prop_Send, "m_iClass") <= 0
+            && GetEntProp(client, Prop_Send, "m_iDesiredPlayerClass") <= 0))
+    {
+        g_ClassNoticeQueued[client] = false;
+        return Plugin_Stop;
+    }
+
+    g_HasBeenWelcomed[client] = true;
+    if (GetRandomInt(0, 1) == 0)
+    {
+        CPrintToChat(client, "{purple}Remember:{default} If you don't want to play this map, you can type !rtv in chat to vote to change the map.");
+    }
+    else
+    {
+        CPrintToChat(client, "NOTICE: Be aware there are fake Uncletopia servers");
+        CPrintToChat(client, "Please visit uncletopia.com/servers for a list of safe servers.");
+        CPrintToChat(client, "If you cannot connect to item servers, please try 'retry' in your console");
+    }
+    return Plugin_Stop;
 }
 
 public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast)
 {
     int client = GetClientOfUserId(GetEventInt(event, "userid"));
-    if (client && IsClientInGame(client))
-        CreateTimer(20.0, Timer_Welcome, GetClientUserId(client));
+    QueueClassNotice(client);
+    if (client && IsClientInGame(client) && !g_HasBeenWelcomed[client])
+        CreateTimer(20.0, Timer_Welcome, GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
 }
 
 public Action Timer_Welcome(Handle timer, any userid)
@@ -114,6 +175,8 @@ public Action Command_Welcome(int client, int args)
 
 static void SendWelcomeNow(int client)
 {
+    if (IsUncleRestricted(client))
+        return;
 	char buffer[256];
 	if (IsUncleCycleActive())
 	{

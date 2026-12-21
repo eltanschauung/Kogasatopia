@@ -1,6 +1,6 @@
 bool Filters_ShouldReceiveChat(int receiver, int sender)
 {
-    if (receiver <= 0 || !IsClientInGame(receiver))
+    if (receiver <= 0 || !IsClientInGame(receiver) || Uncle_Restricted(receiver))
     {
         return false;
     }
@@ -111,7 +111,7 @@ bool Filters_HidesMutedSender(int receiver, int sender)
 
 void Filters_SendChatToReceiver(int receiver, int sender, const char[] message, const char[] senderMessage = "")
 {
-    if (receiver <= 0 || !IsClientInGame(receiver))
+    if (receiver <= 0 || !IsClientInGame(receiver) || Uncle_Restricted(receiver))
     {
         return;
     }

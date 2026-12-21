@@ -38,7 +38,7 @@ void FiltersDeafen_LoadCookie(int client)
 
 bool FiltersDeafen_IsClientDeafened(int client)
 {
-    return g_bAdminDeafened[client] || g_bPermanentlyDeafened[client];
+    return g_bAdminDeafened[client] || g_bPermanentlyDeafened[client] || Uncle_Restricted(client);
 }
 
 static bool FiltersDeafen_SetState(int target, bool deafened, bool permanent)
@@ -87,6 +87,40 @@ static void FiltersDeafen_ShowActivity(
     }
 }
 
+// Bypass group parsing for recovery, retaining SourceMod admin immunity.
+// Only remove the temporary flag. The voice matrix still applies all other gates.
+static Action FiltersDeafen_RecoverAll(int client)
+{
+    int cleared, immune, remaining, eligible;
+    for (int target = 1; target <= MaxClients; target++)
+    {
+        if (!Filters_IsRealClientInGame(target)) continue;
+        if (client != 0 && !CanUserTarget(client, target))
+        {
+            immune++;
+            continue;
+        }
+        eligible++;
+        if (g_bAdminDeafened[target])
+        {
+            g_bAdminDeafened[target] = false;
+            cleared++;
+            LogAction(client, target, "\"%L\" cleared temporary deafen for \"%L\"", client, target);
+        }
+        if (FiltersDeafen_IsClientDeafened(target) || g_MuteDeafened[target]) remaining++;
+    }
+
+    // Reconcile tracked overrides even on a repeated recovery request.
+    Filters_UpdateVoiceOverrides();
+    LogAction(client, -1, "\"%L\" sm_undeafen @all: eligible=%d cleared=%d still_deafened=%d immune=%d",
+        client, eligible, cleared, remaining, immune);
+    ReplyToCommand(client, "[SM] Checked %d players. Cleared %d temporary deafens. Still deafened: %d. Immune: %d.",
+        eligible, cleared, remaining, immune);
+    if (cleared > 0)
+        ShowActivity2(client, "[SM] ", "Cleared %d temporary voice restrictions.", cleared);
+    return Plugin_Handled;
+}
+
 static Action FiltersDeafen_Command(
     int client, int args, const char[] command, bool deafened, bool permanent)
 {
@@ -95,12 +129,16 @@ static Action FiltersDeafen_Command(
 
     if (args < 1)
     {
+        LogAction(client, -1, "\"%L\" %s failed: missing target", client, command);
         ReplyToCommand(client, "%sUsage: %s <player>", prefix, command);
         return Plugin_Handled;
     }
 
     char argument[64];
     GetCmdArg(1, argument, sizeof(argument));
+    LogAction(client, -1, "\"%L\" requested %s target=\"%s\"", client, command, argument);
+    if (!permanent && !deafened && StrEqual(argument, "@all", false))
+        return FiltersDeafen_RecoverAll(client);
 
     char targetName[MAX_TARGET_LENGTH];
     int targets[MAXPLAYERS];
@@ -110,6 +148,7 @@ static Action FiltersDeafen_Command(
         targetName, sizeof(targetName), targetIsPhrase);
     if (targetCount <= 0)
     {
+        LogAction(client, -1, "\"%L\" %s target resolution failed: code=%d", client, command, targetCount);
         ReplyToTargetError(client, targetCount);
         return Plugin_Handled;
     }
@@ -131,11 +170,13 @@ static Action FiltersDeafen_Command(
         int target = targets[i];
         if (permanent && !AreClientCookiesCached(target))
         {
+            LogAction(client, target, "%s skipped %L: cookies pending", command, target);
             ReplyToCommand(client, "%sCookie data for %N is not ready; please try again.", prefix, target);
             continue;
         }
         if (!permanent && !deafened && g_bPermanentlyDeafened[target])
         {
+            LogAction(client, target, "%s skipped %L: permanent deafen", command, target);
             ReplyToCommand(client, "%s%N is permanently deafened; use sm_pundeafen.", prefix, target);
             continue;
         }
@@ -145,6 +186,11 @@ static Action FiltersDeafen_Command(
             applied[i] = true;
             appliedCount++;
             LogAction(client, target, "\"%L\" %s \"%L\"", client, action, target);
+        }
+        else
+        {
+            LogAction(client, target, "%s failed for slot %d: state change rejected", command, target);
+            ReplyToCommand(client, "[SM] %s failed for slot %d.", command, target);
         }
     }
 

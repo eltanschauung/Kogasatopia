@@ -274,13 +274,23 @@ static void Filters_RecordBlacklistWordIncident()
 
     g_iBlacklistIncidentTimes[retained++] = now;
     g_iBlacklistIncidentCount = retained;
-    if (g_iBlacklistIncidentCount > FILTERS_BLACKLIST_BURST_LIMIT)
+    int trigger = FILTERS_BLACKLIST_BURST_TRIGGER;
+    int humans = 0;
+    for (int client = 1; client <= MaxClients; client++)
+    {
+        if (IsClientInGame(client) && !IsFakeClient(client) && ++humans > 10)
+        {
+            trigger *= 2;
+            break;
+        }
+    }
+    if (g_iBlacklistIncidentCount >= trigger)
     {
         g_iBlacklistFiltersDisabledUntil = now + FILTERS_BLACKLIST_DISABLE_SECONDS;
         g_iBlacklistIncidentCount = 0;
         PrintToServer("[Filters] Blacklist word matching disabled for %d seconds after %d incidents.",
             FILTERS_BLACKLIST_DISABLE_SECONDS,
-            FILTERS_BLACKLIST_BURST_LIMIT + 1);
+            trigger);
     }
 }
 void Filters_AnnouncePlayerJoin(const char[] name)

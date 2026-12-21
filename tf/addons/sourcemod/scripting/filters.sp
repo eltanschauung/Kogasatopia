@@ -29,7 +29,7 @@
 #define FILTERS_OUTBOX_CLEANUP_INTERVAL 120
 #define FILTERS_OUTBOX_RETENTION_SECONDS 3600
 #define FILTERS_CHAT_RETENTION_SECONDS 86400
-#define FILTERS_BLACKLIST_BURST_LIMIT 3
+#define FILTERS_BLACKLIST_BURST_TRIGGER 4
 #define FILTERS_BLACKLIST_BURST_WINDOW_SECONDS 60
 #define FILTERS_BLACKLIST_DISABLE_SECONDS 60
 #define FILTERS_OUTBOX_POLL_INTERVAL 2.0
@@ -111,7 +111,7 @@ bool g_TidyChatSuppressNextTeamAlert[MAXPLAYERS + 1];
 float g_TidyChatSuppressTeamAlertsUntil = 0.0;
 int g_iBlacklistChatMessageTimes[MAXPLAYERS + 1][FILTERS_BLACKLIST_CHAT_LIMIT];
 int g_iBlacklistChatMessageCount[MAXPLAYERS + 1];
-int g_iBlacklistIncidentTimes[FILTERS_BLACKLIST_BURST_LIMIT + 1];
+int g_iBlacklistIncidentTimes[FILTERS_BLACKLIST_BURST_TRIGGER * 2];
 int g_iBlacklistIncidentCount = 0;
 int g_iBlacklistFiltersDisabledUntil = 0;
 
@@ -218,6 +218,7 @@ public Plugin myinfo =
 #include "filters/runtime.sp"
 #include "filters/name_history.sp"
 #include "filters/database.sp"
+#include "filters/uncle.sp"
 #include "filters/archived_personas.sp"
 #include "filters/webchat.sp"
 #include "filters/chat_commands.sp"

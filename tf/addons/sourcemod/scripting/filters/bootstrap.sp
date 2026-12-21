@@ -1,6 +1,7 @@
 public APLRes AskPluginLoad2(Handle self, bool late, char[] error, int err_max)
 {
     RegPluginLibrary("filters");
+    CreateNative("Filters_UncleRestricted", Native_UncleRestricted);
     CreateNative("Filters_IsRedlisted", Native_Filters_IsRedlisted);
     CreateNative("Filters_GetChatName", Native_Filters_GetChatName);
     CreateNative("Filters_GetSteamIdColorTag", Native_Filters_GetSteamIdColorTag);
@@ -35,6 +36,7 @@ public void OnPluginStart()
     Filters_RegisterCommands();
     MuteCheck_Initialize();
     TidyChat_Initialize();
+    HookUserMessage(GetUserMessageId("VGUIMenu"), Uncle_Panel, true);
     HookEvent("player_connect", Filters_EventPlayerConnect, EventHookMode_Pre);
     HookEvent("player_disconnect", Filters_EventPlayerDisconnect, EventHookMode_Pre);
     RefreshHostAddress();

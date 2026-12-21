@@ -57,6 +57,8 @@ void Filters_RefreshMuteDeafenState()
 public Action Timer_RefreshMuteDeafenState(Handle timer)
 {
     if (timer != g_hMuteDeafenTimer) return Plugin_Stop;
+    Uncle_Bind();
+    Uncle_Refresh();
     Filters_RefreshMuteDeafenState();
     return Plugin_Continue;
 }
@@ -122,6 +124,7 @@ public Action Filters_TryMapAlert(Handle timer, any generation)
 
 public void OnMapStart()
 {
+    Uncle_MapStart();
     MapPopulation_Start();
     Filters_StopOutboxTimer();
     Filters_StartTimers();

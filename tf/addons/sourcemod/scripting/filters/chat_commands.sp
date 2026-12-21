@@ -126,6 +126,7 @@ bool Filters_IsPrivateChatCommand(const char[] message)
     char token[32];
     BreakString(message, token, sizeof(token));
     return StrEqual(token, "!gradient", false) || StrEqual(token, "/gradient", false)
+        || StrEqual(token, "!sprayban", false) || StrEqual(token, "/sprayban", false)
         || StrEqual(token, "!hue", false) || StrEqual(token, "/hue", false)
         || StrEqual(token, "!mutemode", false) || StrEqual(token, "/mutemode", false);
 }
@@ -171,6 +172,35 @@ public Action Command_Gradient(int client, int args)
     GetCmdArgString(arguments, sizeof(arguments));
     HandleGradientNameCommand(client, arguments, 0);
     return Plugin_Handled;
+}
+
+// The ordinary fan-out excludes every Uncle-restricted listener. Send only
+// the speaker their own text using TF2's localized SayText2 format.
+static void Uncle_EchoChat(int client, bool teamChat, const char[] text)
+{
+    char token[32];
+    if (GetEntProp(client, Prop_Send, "m_bIsCoaching"))
+        strcopy(token, sizeof(token), "TF_Chat_Coach");
+    else if (GetClientTeam(client) == 1)
+        strcopy(token, sizeof(token), teamChat ? "TF_Chat_Spec" : "TF_Chat_AllSpec");
+    else if (!IsPlayerAlive(client) && GameRules_GetRoundState() != RoundState_TeamWin)
+        strcopy(token, sizeof(token), teamChat ? "TF_Chat_Team_Dead" : "TF_Chat_AllDead");
+    else
+        strcopy(token, sizeof(token), teamChat ? "TF_Chat_Team" : "TF_Chat_All");
+
+    char name[MAX_NAME_LENGTH], body[256];
+    GetClientName(client, name, sizeof(name));
+    // Two bytes and five NUL terminators in TF2's 255-byte user message.
+    strcopy(body, 249 - strlen(token) - strlen(name), text);
+    Handle msg = StartMessageOne("SayText2", client, USERMSG_RELIABLE | USERMSG_BLOCKHOOKS);
+    BfWriteByte(msg, client);
+    BfWriteByte(msg, true);
+    BfWriteString(msg, token);
+    BfWriteString(msg, name);
+    BfWriteString(msg, body);
+    BfWriteString(msg, "");
+    BfWriteString(msg, "");
+    EndMessage();
 }
 
 public Action OnClientSayCommand(int client, const char[] command, const char[] sArgs)
@@ -284,12 +314,16 @@ public Action OnClientSayCommand(int client, const char[] command, const char[] 
     strcopy(originalOutput, sizeof(originalOutput), hasPrivateOriginal ? senderOutput : output);
     ApplyFiltersIfNeeded(output, sizeof(output), context);
 
+    bool uncleEcho = Uncle_Restricted(client);
+    if (uncleEcho)
+        Uncle_EchoChat(client, teamChat, sArgs);
+
     // Both channels must pass moderation before triggering public effects.
     if (HandleRestrictedMessage(client, output, context)
         || HandleCordModeBlacklistedChat(client, output, context, teamChat))
     {
         // Both restricted routes exclude the sender from monitoring and group delivery.
-        CPrintToChatEx(client, client, "%s", originalOutput);
+        if (!uncleEcho) CPrintToChatEx(client, client, "%s", originalOutput);
         g_DisguiseChatInProgress[client] = false;
         return Filters_FinalizeChat(sourceModCommand, passthroughSayAlias);
     }
