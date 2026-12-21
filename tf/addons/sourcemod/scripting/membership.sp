@@ -11,7 +11,7 @@
 #include <saysounds>
 #define REQUIRE_PLUGIN
 
-public Plugin myinfo = { name = "Kogasatopia memberships", author = "Kogasatopia", description = "Steam membership and donation mail", version = "1.3" };
+public Plugin myinfo = { name = "Kogasatopia memberships", author = "Kogasatopia", description = "Steam membership and supporter mail", version = "1.3" };
 
 Database store;
 bool connecting;
@@ -49,9 +49,8 @@ void RefreshVoteLevels()
     loadingLevels = true;
     store.Query(LoadedVoteLevels,
         "SELECT steam, CASE tier WHEN 'loodie20' THEN 1 WHEN 'daniel10' THEN 1 WHEN 'loodie' THEN 1 WHEN 'daniel' THEN 1 WHEN 'nigel' THEN 2 ELSE 0 END, "
-        ... "LEAST(until_ts, refreshed + 3600, UNIX_TIMESTAMP() + 60) FROM kg_members "
+        ... "LEAST(until_ts, UNIX_TIMESTAMP() + 60) FROM kg_members "
         ... "WHERE status='active' AND suspended=0 AND until_ts>UNIX_TIMESTAMP() "
-        ... "AND refreshed>UNIX_TIMESTAMP()-3600 "
         ... "AND EXISTS (SELECT 1 FROM kg_environment WHERE singleton=1 AND mode_name='live')");
 }
 
@@ -175,7 +174,7 @@ void AnnounceDonation(int client, int dollars)
             tag, name, plan, large ? "{axis}Holy Shit!!!" : "Thank you so much!");
     }
     else
-        PublicChat_AllEx(client, "%s[Shop] %s{default} just donated {gold}$%d!{default} %s",
+        PublicChat_AllEx(client, "%s[Shop] %s{default} just purchased a {gold}$%d{default} Gem pack! %s",
             tag, name, dollars, large ? "{axis}Holy shit!!!" : "Thank you so much!");
     if (!SaySounds_TryPlayCommand(0, large ? "holyshit" : "xp_levelup", true, true))
         LogError("Donation sound unavailable");
@@ -309,7 +308,7 @@ public Action Membership(int client, int args)
         ReplyToCommand(client, "Memberships unavailable. Try again later.");
         return Plugin_Handled;
     }
-    FormatEx(sql, sizeof(sql), "SELECT tier FROM kg_members WHERE steam='%s' AND status='active' AND suspended=0 AND until_ts>UNIX_TIMESTAMP() AND refreshed>UNIX_TIMESTAMP()-3600", steam);
+    FormatEx(sql, sizeof(sql), "SELECT tier FROM kg_members WHERE steam='%s' AND status='active' AND suspended=0 AND until_ts>UNIX_TIMESTAMP()", steam);
     store.Query(ShowMembership, sql, GetClientSerial(client));
     return Plugin_Handled;
 }
