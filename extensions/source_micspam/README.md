@@ -12,5 +12,5 @@ The default game port is 27015. Other ports require LAN mode for isolated testin
 
 - `sm_source_micspam` gates delivery. `sm_source_micspam_account` identifies the publisher's Steam account for encoding and mute checks. Authentication is through SSH. Leaving TF2 does not disconnect the desktop stream.
 - `sm_sourcemic` shows transport state, the last speaker slot and recipient count, cumulative frames, sends, queue drops and personal mute time. Sleeping servers can remove SourceTV. Delivery requires a real connected TV client, active recipients with loaded cookies, and permission to hear that slot.
-- Input is 24 kHz mono signed little-endian 16-bit PCM. One 20 ms Opus audio frame at a 48 kb/s target is wrapped as Steam voice and reused for all eligible listeners. Sustained silence is skipped. The receiver drops queued audio to bound latency.
+- Input is 24 kHz mono signed little-endian 16-bit PCM. One 20 ms Opus audio frame at an 80 kb/s target is wrapped as Steam voice and reused for all eligible listeners. Sustained silence is skipped. The receiver drops queued audio to bound latency.
 - Test on a private server with a known tone in VLC. Verify the SourceTV HUD and tone in captured TF2 audio, toggle both commands, reload the plugin while muted and recheck the expiry. Check a targeted admin mute separately. Use silence to check production connectivity.

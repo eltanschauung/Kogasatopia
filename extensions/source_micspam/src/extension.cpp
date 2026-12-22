@@ -107,7 +107,7 @@ cell_t openBridge(IPluginContext*,const cell_t *args) {
     listener=fd;
     int err=0;
     encoder=opus_encoder_create(24000,1,2049,&err); // OPUS_APPLICATION_AUDIO
-    if(!encoder || opus_encoder_ctl(encoder,4002,48000) || opus_encoder_ctl(encoder,4010,6)
+    if(!encoder || opus_encoder_ctl(encoder,4002,80000) || opus_encoder_ctl(encoder,4010,6)
         || listen(listener,1)) {shutdownBridge();return 0;}
     return 1;
 }
