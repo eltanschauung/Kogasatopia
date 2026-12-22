@@ -2,13 +2,15 @@
 #include <sourcemod>
 #include <clientprefs>
 #include <sdktools>
+#include <filters_api>
 #include <morecolors>
 #pragma newdecls required
+int announcements;
 
 public Plugin myinfo = {
     name = "Source Micspam", author = "Kogasatopia",
     description = "Whale Concert music over the actual SourceTV slot",
-    version = "1.0.0", url = ""
+    version = "1.1.0", url = ""
 };
 
 public Extension __ext_source_micspam = {
@@ -31,6 +33,7 @@ ConVar enabled;
 ConVar voiceEnabled;
 int lastTV;
 int lastAudience;
+float lastDelivered[MAXPLAYERS+1];
 
 public void OnPluginStart()
 {
@@ -51,6 +54,7 @@ public void OnPluginStart()
     if (!Mic_Open(port)) SetFailState("Cannot open private Whale Concert input or SDKTools server");
     RegPluginLibrary("source_micspam");
     running = true;
+    StartTracks(port);
     for (int i=1; i<=MaxClients; i++)
         if (IsClientConnected(i) && AreClientCookiesCached(i)) OnClientCookiesCached(i);
 }
@@ -68,6 +72,7 @@ public void OnClientCookiesCached(int client)
 }
 public void OnClientDisconnect(int client)
 {
+    lastDelivered[client] = 0.0;
     until[client] = 0;
     ready[client] = false;
 }
@@ -112,6 +117,7 @@ public Action Status(int client, int argc)
     ReplyToCommand(client, "[Source Micspam] Stream %s | last SourceTV #%d | last listeners %d | encoded %d | sent %d | dropped %d | mute remaining %d s",
         Mic_Stats(0) ? "connected" : "idle", lastTV, lastAudience, Mic_Stats(1), Mic_Stats(2), Mic_Stats(3),
         until[client] > GetTime() ? until[client]-GetTime() : 0);
+    if (!client) PrintToServer("Track announcements %d",announcements);
     return Plugin_Handled;
 }
 public void OnMapEnd()
@@ -143,6 +149,99 @@ public void OnGameFrame()
         if (!ready[i] || until[i] > now || !IsClientInGame(i) || IsFakeClient(i)) continue;
         if (IsClientMuted(i,lastTV) || GetListenOverride(i,lastTV) == Listen_No) continue;
         if (owner && i != owner && (IsClientMuted(i,owner) || GetListenOverride(i,owner) == Listen_No)) continue;
-        if (Mic_Send(lastTV,i)) lastAudience++;
+        if (Mic_Send(lastTV,i))
+        {
+            lastDelivered[i] = GetEngineTime();
+            lastAudience++;
+        }
     }
+}
+
+bool TrackListener(int i,int tv,int owner)
+{
+    if (!ready[i] || until[i]>GetTime() || !lastDelivered[i] || GetEngineTime()-lastDelivered[i]>1.0) return false;
+    if (IsClientMuted(i,tv) || GetListenOverride(i,tv)==Listen_No) return false;
+    return !owner || i==owner || (!IsClientMuted(i,owner) && GetListenOverride(i,owner)!=Listen_No);
+}
+
+char trackFile[PLATFORM_MAX_PATH];
+
+void StartTracks(int port)
+{
+    if (port != 27015) return;
+    BuildPath(Path_SM, trackFile, sizeof(trackFile), "data/source_micspam.track");
+    CreateTimer(0.25, ReadTrack, _, TIMER_REPEAT);
+}
+
+// Fit the final SayText2 byte limit without splitting a UTF-8 character.
+void LimitText(char[] text, int bytes)
+{
+    if (strlen(text) <= bytes) return;
+    while (bytes > 0 && (text[bytes] & 0xC0) == 0x80) bytes--;
+    text[bytes] = 0;
+}
+
+void FormatTrack(char[] text, const char[] rendered, char[] title, char[] artist)
+{
+    if (artist[0])
+        FormatEx(text, MAX_BUFFER_LENGTH, "{axis}[Source Micspam] %s{default} is now playing {gold}%s{default} by {lightgreen}%s{default}", rendered, title, artist);
+    else
+        FormatEx(text, MAX_BUFFER_LENGTH, "{axis}[Source Micspam] %s{default} is now playing {gold}%s{default}", rendered, title);
+    CReplaceColorCodes(text);
+}
+
+public Action ReadTrack(Handle timer)
+{
+    if (!Mic_Stats(0) || !FileExists(trackFile)) return Plugin_Continue;
+    File file = OpenFile(trackFile, "r");
+    if (file == null) return Plugin_Continue;
+    char stamp[32], title[128], artist[96];
+    bool valid = file.ReadLine(stamp,sizeof(stamp)) && file.ReadLine(title,sizeof(title)) && file.ReadLine(artist,sizeof(artist));
+    delete file;
+    if (!DeleteFile(trackFile) || !valid) return Plugin_Continue;
+    TrimString(title);
+    TrimString(artist);
+    int age = GetTime() - StringToInt(stamp);
+    if (age < 0 || age > 3 || !title[0] || !enabled.BoolValue || !voiceEnabled.BoolValue) return Plugin_Continue;
+    int owner, tv;
+    for (int i=1; i<=MaxClients; i++)
+    {
+        if (!IsClientInGame(i)) continue;
+        if (IsClientSourceTV(i)) tv = i;
+        else if (!IsFakeClient(i) && IsClientAuthorized(i) && GetSteamAccountID(i)==publisher.IntValue) owner = i;
+    }
+    if (!tv || (owner && (GetClientListeningFlags(owner) & VOICE_MUTED))) return Plugin_Continue;
+    char rendered[256], text[MAX_BUFFER_LENGTH];
+    if (owner) Filters_GetChatName(owner, rendered, sizeof(rendered));
+    else if (publisher.IntValue == 155268469)
+        Filters_GetSteamIdChatName("76561198115534197", "SourceTV", rendered, sizeof(rendered));
+    if (!rendered[0]) strcopy(rendered,sizeof(rendered),"SourceTV");
+    FormatTrack(text,rendered,title,artist);
+    if (strlen(text) > 250)
+    {
+        // Per-letter gradients can exhaust the entire chat line.
+        if (owner)
+        {
+            char token[40], plain[MAX_NAME_LENGTH], steam[32];
+            GetClientName(owner,plain,sizeof(plain));
+            GetClientAuthId(owner,AuthId_SteamID64,steam,sizeof(steam));
+            Filters_GetSteamIdColorTag(steam,token,sizeof(token));
+            FormatEx(rendered,sizeof(rendered),"%s%s",token,plain);
+        }
+        else if (strlen(rendered)>75) strcopy(rendered,sizeof(rendered),"SourceTV");
+        LimitText(title,70);
+        LimitText(artist,38);
+        FormatTrack(text,rendered,title,artist);
+    }
+    LimitText(text,250);
+    int count;
+    for (int i=1; i<=MaxClients; i++)
+    {
+        if (!IsClientInGame(i) || IsFakeClient(i) || Filters_UncleRestricted(i)) continue;
+        if (!TrackListener(i,tv,owner)) continue;
+        CSendMessage(i,text);
+        count++;
+    }
+    if (count) announcements++;
+    return Plugin_Continue;
 }
