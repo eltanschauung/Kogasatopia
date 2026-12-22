@@ -213,6 +213,14 @@ public Action OnClientSayCommand(int client, const char[] command, const char[] 
     if (!Filters_IsInGameChatClient(client))
         return Plugin_Stop;
 
+    // Source Micspam handles these privately. Leave targeted admin commands alone.
+    char personalMute[256];
+    strcopy(personalMute, sizeof(personalMute), sArgs);
+    TrimString(personalMute);
+    if ((StrEqual(personalMute, "mute", false) || StrEqual(personalMute, "!mute", false))
+        && LibraryExists("source_micspam"))
+        return Plugin_Stop;
+
     // Sliding one-second window shared by say/say_team and chat commands.
     // Check before dispatch or side effects so excess messages stop entirely.
     if (!Filters_AcceptChatMessage(client))
