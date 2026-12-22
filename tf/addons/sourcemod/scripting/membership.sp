@@ -135,7 +135,7 @@ public Action PollDonations(Handle timer)
 
     char sql[4096];
     FormatEx(sql, sizeof(sql),
-        "SELECT id,steam,gems FROM kg_rewards WHERE mail_id IS NULL AND ((LEFT(source_id,3)='pi_' AND gems IN (2500,10000)) "
+        "SELECT id,steam,gems FROM kg_rewards WHERE mail_id IS NULL AND ((LEFT(source_id,3)='pi_' AND gems IN (500,2500,10000)) "
         ... "OR (LEFT(source_id,3)='in_' AND first_invoice=1 AND gems IN (1000,2000,4000))) AND steam IN (%s) "
         ... "AND NOT EXISTS (SELECT 1 FROM mail_bans WHERE steamid64=BINARY kg_rewards.steam) "
         ... "AND EXISTS (SELECT 1 FROM kg_environment WHERE singleton=1 AND mode_name='live') ORDER BY id LIMIT 30", ids);
@@ -240,7 +240,7 @@ public void Rewards(Database db, DBResultSet rows, const char[] error, any data)
         int amount = rows.FetchInt(2);
         char steam[32], key[64], body[192];
         rows.FetchString(1, steam, sizeof(steam));
-        if (id <= 0 || (amount != 2500 && amount != 10000 && amount != 1000 && amount != 2000 && amount != 4000))
+        if (id <= 0 || (amount != 500 && amount != 2500 && amount != 10000 && amount != 1000 && amount != 2000 && amount != 4000))
             continue;
         FormatEx(key, sizeof(key), "kg:donation:%d", id);
         int client = data ? Kogasa_FindClientBySteamId64(steam) : 0;
