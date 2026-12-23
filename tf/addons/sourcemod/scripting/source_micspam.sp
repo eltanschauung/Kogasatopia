@@ -3,6 +3,7 @@
 #include <clientprefs>
 #include <sdktools>
 #include <filters_api>
+#include <whaletracker_api>
 #include <morecolors>
 #pragma newdecls required
 int announcements;
@@ -10,7 +11,7 @@ int announcements;
 public Plugin myinfo = {
     name = "Source Micspam", author = "Kogasatopia",
     description = "Whale Concert music over the actual SourceTV slot",
-    version = "1.1.0", url = ""
+    version = "1.2.0", url = ""
 };
 
 public Extension __ext_source_micspam = {
@@ -34,6 +35,22 @@ ConVar voiceEnabled;
 int lastTV;
 int lastAudience;
 float lastDelivered[MAXPLAYERS+1];
+
+public APLRes AskPluginLoad2(Handle self, bool late, char[] error, int maxlen)
+{
+    MarkNativeAsOptional("WhaleTracker_GetCachedRank");
+    return APLRes_Success;
+}
+
+bool RankCacheAvailable()
+{
+    return GetFeatureStatus(FeatureType_Native, "WhaleTracker_GetCachedRank") == FeatureStatus_Available;
+}
+
+bool ReminderDue(int delivered)
+{
+    return delivered % 4 == 3;
+}
 
 public void OnPluginStart()
 {
@@ -117,7 +134,7 @@ public Action Status(int client, int argc)
     ReplyToCommand(client, "[Source Micspam] Stream %s | last SourceTV #%d | last listeners %d | encoded %d | sent %d | dropped %d | mute remaining %d s",
         Mic_Stats(0) ? "connected" : "idle", lastTV, lastAudience, Mic_Stats(1), Mic_Stats(2), Mic_Stats(3),
         until[client] > GetTime() ? until[client]-GetTime() : 0);
-    if (!client) PrintToServer("Track announcements %d",announcements);
+    if (!client) PrintToServer("Track announcements %d | rank cache %s",announcements, RankCacheAvailable() ? "ready" : "unavailable");
     return Plugin_Handled;
 }
 public void OnMapEnd()
@@ -142,13 +159,14 @@ public void OnGameFrame()
         if (IsClientSourceTV(i)) lastTV = i;
         else if (!IsFakeClient(i) && IsClientAuthorized(i) && GetSteamAccountID(i) == account) owner = i;
     }
-    if (!lastTV || (owner && (GetClientListeningFlags(owner) & VOICE_MUTED))) return;
+    if (!lastTV || !RankCacheAvailable() || (owner && (GetClientListeningFlags(owner) & VOICE_MUTED))) return;
     int now = GetTime();
     for (int i=1; i<=MaxClients; i++)
     {
         if (!ready[i] || until[i] > now || !IsClientInGame(i) || IsFakeClient(i)) continue;
         if (IsClientMuted(i,lastTV) || GetListenOverride(i,lastTV) == Listen_No) continue;
         if (owner && i != owner && (IsClientMuted(i,owner) || GetListenOverride(i,owner) == Listen_No)) continue;
+        if (WhaleTracker_GetCachedRank(i) <= 0) continue;
         if (Mic_Send(lastTV,i))
         {
             lastDelivered[i] = GetEngineTime();
@@ -210,7 +228,7 @@ public Action ReadTrack(Handle timer)
         if (IsClientSourceTV(i)) tv = i;
         else if (!IsFakeClient(i) && IsClientAuthorized(i) && GetSteamAccountID(i)==publisher.IntValue) owner = i;
     }
-    if (!tv || (owner && (GetClientListeningFlags(owner) & VOICE_MUTED))) return Plugin_Continue;
+    if (!tv || !RankCacheAvailable() || (owner && (GetClientListeningFlags(owner) & VOICE_MUTED))) return Plugin_Continue;
     char rendered[256], text[MAX_BUFFER_LENGTH];
     if (owner) Filters_GetChatName(owner, rendered, sizeof(rendered));
     else if (publisher.IntValue == 155268469)
@@ -238,8 +256,9 @@ public Action ReadTrack(Handle timer)
     for (int i=1; i<=MaxClients; i++)
     {
         if (!IsClientInGame(i) || IsFakeClient(i) || Filters_UncleRestricted(i)) continue;
-        if (!TrackListener(i,tv,owner)) continue;
+        if (!TrackListener(i,tv,owner) || WhaleTracker_GetCachedRank(i) <= 0) continue;
         CSendMessage(i,text);
+        if (ReminderDue(announcements)) CPrintToChat(i,"Use !mute to mute SourceTV");
         count++;
     }
     if (count) announcements++;

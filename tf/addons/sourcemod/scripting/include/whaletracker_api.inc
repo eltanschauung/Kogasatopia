@@ -70,6 +70,9 @@ native int WhaleTracker_GetRankedPlaytimeSeconds(int client = 0, const char[] st
  */
 native int WhaleTracker_GetWhalePoints(int client);
 
+/** Cached !ranks position, or zero for unranked/unloaded clients. Never queries SQL. */
+native int WhaleTracker_GetCachedRank(int client);
+
 /**
  * Computes Whale Points from raw cumulative totals.
  *
