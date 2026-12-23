@@ -217,7 +217,8 @@ public Action OnClientSayCommand(int client, const char[] command, const char[] 
     char personalMute[256];
     strcopy(personalMute, sizeof(personalMute), sArgs);
     TrimString(personalMute);
-    if ((StrEqual(personalMute, "mute", false) || StrEqual(personalMute, "!mute", false))
+    if ((StrEqual(personalMute, "mute", false) || StrEqual(personalMute, "!mute", false)
+        || StrEqual(personalMute, "!musicbot", false) || StrEqual(personalMute, "!music", false))
         && LibraryExists("source_micspam"))
         return Plugin_Stop;
 

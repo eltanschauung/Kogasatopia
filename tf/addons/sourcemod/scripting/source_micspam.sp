@@ -115,7 +115,7 @@ public void HistoryWritten(Database db, DBResultSet results, const char[] error,
 public Plugin myinfo = {
     name = "Source Micspam", author = "Kogasatopia",
     description = "Whale Concert music over the actual SourceTV slot",
-    version = "1.6.0", url = ""
+    version = "1.6.1", url = ""
 };
 
 public Extension __ext_source_micspam = {
@@ -286,7 +286,8 @@ bool IsMuteText(char[] text)
     TrimString(text);
     StripQuotes(text);
     TrimString(text);
-    return StrEqual(text, "mute", false) || StrEqual(text, "!mute", false);
+    return StrEqual(text, "mute", false) || StrEqual(text, "!mute", false)
+        || StrEqual(text, "!musicbot", false) || StrEqual(text, "!music", false);
 }
 // Positive cookie values remain the original ranked mute expiration.
 // Negative values opt an unranked listener in until the absolute timestamp.
