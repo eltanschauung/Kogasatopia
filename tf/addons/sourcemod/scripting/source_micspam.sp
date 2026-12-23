@@ -11,7 +11,7 @@ int announcements;
 public Plugin myinfo = {
     name = "Source Micspam", author = "Kogasatopia",
     description = "Whale Concert music over the actual SourceTV slot",
-    version = "1.2.0", url = ""
+    version = "1.3.0", url = ""
 };
 
 public Extension __ext_source_micspam = {
@@ -45,6 +45,12 @@ public APLRes AskPluginLoad2(Handle self, bool late, char[] error, int maxlen)
 bool RankCacheAvailable()
 {
     return GetFeatureStatus(FeatureType_Native, "WhaleTracker_GetCachedRank") == FeatureStatus_Available;
+}
+
+bool CanReceiveChat(int client)
+{
+    return IsClientInGame(client) && !IsFakeClient(client) && RankCacheAvailable()
+        && WhaleTracker_GetCachedRank(client) > 0 && !Filters_UncleRestricted(client);
 }
 
 bool ReminderDue(int delivered)
@@ -114,6 +120,7 @@ public Action OnSay(int client, const char[] command, int argc)
     char text[256];
     GetCmdArgString(text, sizeof(text));
     if (!IsMuteText(text)) return Plugin_Continue;
+    if (!CanReceiveChat(client)) return Plugin_Stop;
     if (!ready[client])
     {
         CPrintToChat(client, "{axis}[Source Micspam]{default} Preferences are loading. Try again in a moment.");
@@ -131,6 +138,7 @@ public Action OnSay(int client, const char[] command, int argc)
 }
 public Action Status(int client, int argc)
 {
+    if (client && !CanReceiveChat(client)) return Plugin_Handled;
     ReplyToCommand(client, "[Source Micspam] Stream %s | last SourceTV #%d | last listeners %d | encoded %d | sent %d | dropped %d | mute remaining %d s",
         Mic_Stats(0) ? "connected" : "idle", lastTV, lastAudience, Mic_Stats(1), Mic_Stats(2), Mic_Stats(3),
         until[client] > GetTime() ? until[client]-GetTime() : 0);
@@ -199,12 +207,12 @@ void LimitText(char[] text, int bytes)
     text[bytes] = 0;
 }
 
-void FormatTrack(char[] text, const char[] rendered, char[] title, char[] artist)
+void FormatTrack(char[] text, const char[] rendered, char[] title, char[] artist, const char[] color)
 {
     if (artist[0])
-        FormatEx(text, MAX_BUFFER_LENGTH, "{axis}[Source Micspam] %s{default} is now playing {gold}%s{default} by {lightgreen}%s{default}", rendered, title, artist);
+        FormatEx(text, MAX_BUFFER_LENGTH, "{axis}[Source Micspam] %s{default} is now playing {%s}%s{default} by {lightgreen}%s{default}", rendered, color, title, artist);
     else
-        FormatEx(text, MAX_BUFFER_LENGTH, "{axis}[Source Micspam] %s{default} is now playing {gold}%s{default}", rendered, title);
+        FormatEx(text, MAX_BUFFER_LENGTH, "{axis}[Source Micspam] %s{default} is now playing {%s}%s{default}", rendered, color, title);
     CReplaceColorCodes(text);
 }
 
@@ -215,6 +223,10 @@ public Action ReadTrack(Handle timer)
     if (file == null) return Plugin_Continue;
     char stamp[32], title[128], artist[96];
     bool valid = file.ReadLine(stamp,sizeof(stamp)) && file.ReadLine(title,sizeof(title)) && file.ReadLine(artist,sizeof(artist));
+    // The original sender supplies just title and artist.
+    char color[32];
+    if (valid && file.ReadLine(color,sizeof(color))) TrimString(color);
+    if (!color[0] || !CColorExists(color)) strcopy(color,sizeof(color),"gold");
     delete file;
     if (!DeleteFile(trackFile) || !valid) return Plugin_Continue;
     TrimString(title);
@@ -234,7 +246,7 @@ public Action ReadTrack(Handle timer)
     else if (publisher.IntValue == 155268469)
         Filters_GetSteamIdChatName("76561198115534197", "SourceTV", rendered, sizeof(rendered));
     if (!rendered[0]) strcopy(rendered,sizeof(rendered),"SourceTV");
-    FormatTrack(text,rendered,title,artist);
+    FormatTrack(text,rendered,title,artist,color);
     if (strlen(text) > 250)
     {
         // Per-letter gradients can exhaust the entire chat line.
@@ -249,14 +261,14 @@ public Action ReadTrack(Handle timer)
         else if (strlen(rendered)>75) strcopy(rendered,sizeof(rendered),"SourceTV");
         LimitText(title,70);
         LimitText(artist,38);
-        FormatTrack(text,rendered,title,artist);
+        FormatTrack(text,rendered,title,artist,color);
     }
     LimitText(text,250);
     int count;
     for (int i=1; i<=MaxClients; i++)
     {
-        if (!IsClientInGame(i) || IsFakeClient(i) || Filters_UncleRestricted(i)) continue;
-        if (!TrackListener(i,tv,owner) || WhaleTracker_GetCachedRank(i) <= 0) continue;
+        if (!CanReceiveChat(i)) continue;
+        if (!TrackListener(i,tv,owner)) continue;
         CSendMessage(i,text);
         if (ReminderDue(announcements)) CPrintToChat(i,"Use !mute to mute SourceTV");
         count++;
