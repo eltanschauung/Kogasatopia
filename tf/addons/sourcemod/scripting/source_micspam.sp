@@ -115,7 +115,7 @@ public void HistoryWritten(Database db, DBResultSet results, const char[] error,
 public Plugin myinfo = {
     name = "Source Micspam", author = "Kogasatopia",
     description = "Whale Concert music over the actual SourceTV slot",
-    version = "1.4.0", url = ""
+    version = "1.5.0", url = ""
 };
 
 public Extension __ext_source_micspam = {
@@ -210,9 +210,16 @@ bool IsMuteText(char[] text)
     TrimString(text);
     return StrEqual(text, "mute", false) || StrEqual(text, "!mute", false);
 }
-int ToggleExpiry(int expiry, int now)
+// Positive cookie values remain the original ranked mute expiration.
+// Negative values opt an unranked listener in until the absolute timestamp.
+bool MusicAllowed(bool ranked, int expiry, int now)
 {
-    return expiry > now ? 0 : now + DURATION;
+    return ranked ? expiry <= now : expiry < -now;
+}
+int ToggleExpiry(bool ranked, int expiry, int now)
+{
+    if (ranked) return expiry > now ? 0 : now + DURATION;
+    return expiry < -now ? 0 : -(now + DURATION);
 }
 public Action OnMutePost(int client, const char[] cmd, int argc)
 {
@@ -224,16 +231,19 @@ public Action OnSay(int client, const char[] command, int argc)
     char text[256];
     GetCmdArgString(text, sizeof(text));
     if (!IsMuteText(text)) return Plugin_Continue;
-    if (!CanReceiveChat(client)) return Plugin_Stop;
+    if (!RankCacheAvailable()) return Plugin_Stop;
+    bool ranked = WhaleTracker_GetCachedRank(client) > 0;
+    if (ranked && Filters_UncleRestricted(client)) return Plugin_Stop;
     if (!ready[client])
     {
-        CPrintToChat(client, "{axis}[Source Micspam]{default} Preferences are loading. Try again in a moment.");
+        if (ranked) CPrintToChat(client, "{axis}[Source Micspam]{default} Preferences are loading. Try again in a moment.");
         return Plugin_Stop;
     }
-    until[client] = ToggleExpiry(until[client], GetTime());
+    until[client] = ToggleExpiry(ranked, until[client], GetTime());
     char value[16];
     IntToString(until[client], value, sizeof(value));
     muted.Set(client, value);
+    if (!ranked) return Plugin_Stop;
     if (until[client])
         CPrintToChat(client, "{axis}[Source Micspam]{default} Muted SourceTV micspam for 12 hours. Use {gold}!mute{default} again to toggle.");
     else
@@ -276,10 +286,10 @@ public void OnGameFrame()
     int now = GetTime();
     for (int i=1; i<=MaxClients; i++)
     {
-        if (!ready[i] || until[i] > now || !IsClientInGame(i) || IsFakeClient(i)) continue;
+        if (!ready[i] || !IsClientInGame(i) || IsFakeClient(i)) continue;
         if (IsClientMuted(i,lastTV) || GetListenOverride(i,lastTV) == Listen_No) continue;
         if (owner && i != owner && (IsClientMuted(i,owner) || GetListenOverride(i,owner) == Listen_No)) continue;
-        if (WhaleTracker_GetCachedRank(i) <= 0) continue;
+        if (!MusicAllowed(WhaleTracker_GetCachedRank(i) > 0, until[i], now)) continue;
         if (Mic_Send(lastTV,i))
         {
             lastDelivered[i] = GetEngineTime();
