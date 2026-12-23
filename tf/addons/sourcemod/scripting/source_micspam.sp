@@ -115,7 +115,7 @@ public void HistoryWritten(Database db, DBResultSet results, const char[] error,
 public Plugin myinfo = {
     name = "Source Micspam", author = "Kogasatopia",
     description = "Whale Concert music over the actual SourceTV slot",
-    version = "1.5.0", url = ""
+    version = "1.6.0", url = ""
 };
 
 public Extension __ext_source_micspam = {
@@ -162,6 +162,78 @@ bool ReminderDue(int delivered)
     return delivered % 4 == 3;
 }
 
+
+// The authenticated desktop watches only this two-field control file.
+// The publisher account stays private, and the nonce pairs a join with one RTV.
+char controlFile[PLATFORM_MAX_PATH];
+int waitingAccount;
+int waitUntil;
+int voteToken;
+bool pendingTeam[MAXPLAYERS+1];
+
+bool WriteControl(const char[] action)
+{
+    char tmp[PLATFORM_MAX_PATH];
+    FormatEx(tmp, sizeof(tmp), "%s.tmp", controlFile);
+    File f = OpenFile(tmp, "w");
+    if (f == null) return false;
+    bool ok = f.WriteLine("%s %d", action, voteToken);
+    delete f;
+    return ok && RenameFile(controlFile, tmp);
+}
+
+public void OnNativeVotesRTVPassed()
+{
+    if (!running || !controlFile[0] || !Mic_Stats(0) || !enabled.BoolValue || publisher.IntValue <= 0) return;
+    voteToken = GetURandomInt();
+    if (!WriteControl("pause"))
+    {
+        LogError("Could not signal RTV pause");
+        return;
+    }
+    waitingAccount = publisher.IntValue;
+    waitUntil = GetTime() + 120;
+    for (int i=1; i<=MaxClients; i++) pendingTeam[i] = false;
+}
+
+bool IsPublisherJoin(int account, int team, int now)
+{
+    return waitingAccount > 0 && account == waitingAccount && now <= waitUntil
+        && (team == 2 || team == 3);
+}
+
+void CheckPublisher(int client)
+{
+    if (!pendingTeam[client] || !IsClientInGame(client) || IsFakeClient(client) || !IsClientAuthorized(client)) return;
+    pendingTeam[client] = false;
+    if (!IsPublisherJoin(GetSteamAccountID(client), GetClientTeam(client), GetTime())
+        || publisher.IntValue != waitingAccount || !enabled.BoolValue) return;
+    if (!WriteControl("join")) LogError("Could not signal RTV team join");
+    waitingAccount = 0;
+}
+
+public void OnClientPostAdminCheck(int client)
+{
+    if (running) CheckPublisher(client);
+}
+
+public void PublisherTeam(Event event, const char[] name, bool dontBroadcast)
+{
+    if (!waitingAccount || GetTime() > waitUntil) return;
+    int client = GetClientOfUserId(event.GetInt("userid"));
+    if (!client) return;
+    int team = event.GetInt("team");
+    pendingTeam[client] = !event.GetBool("disconnect") && (team == 2 || team == 3)
+        && event.GetInt("oldteam") != team;
+    if (pendingTeam[client]) RequestFrame(VerifyTeam, GetClientSerial(client));
+}
+
+public void VerifyTeam(int serial)
+{
+    int client = GetClientFromSerial(serial);
+    if (client) CheckPublisher(client);
+}
+
 public void OnPluginStart()
 {
     // The MGE process shares the plugin directory but must never receive this stream.
@@ -181,6 +253,11 @@ public void OnPluginStart()
     if (!Mic_Open(port)) SetFailState("Cannot open private Whale Concert input or SDKTools server");
     RegPluginLibrary("source_micspam");
     running = true;
+    if (port == 27015)
+    {
+        BuildPath(Path_SM, controlFile, sizeof(controlFile), "data/source_micspam.rtv");
+        HookEvent("player_team", PublisherTeam, EventHookMode_Post);
+    }
     StartTracks(port);
     for (int i=1; i<=MaxClients; i++)
         if (IsClientConnected(i) && AreClientCookiesCached(i)) OnClientCookiesCached(i);
@@ -199,6 +276,7 @@ public void OnClientCookiesCached(int client)
 }
 public void OnClientDisconnect(int client)
 {
+    pendingTeam[client] = false;
     lastDelivered[client] = 0.0;
     until[client] = 0;
     ready[client] = false;
