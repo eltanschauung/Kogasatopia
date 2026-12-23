@@ -3,15 +3,119 @@
 #include <clientprefs>
 #include <sdktools>
 #include <filters_api>
+#include <database>
 #include <whaletracker_api>
 #include <morecolors>
 #pragma newdecls required
 int announcements;
 
+// One row per received playback, independent of chat delivery and listener count.
+enum struct SongPlay
+{
+    int timestamp;
+    char token[36];
+    char title[128];
+    char artist[96];
+}
+ArrayList historyQueue;
+Database historyDb;
+bool historyReady;
+bool historyWriting;
+int historySaved;
+
+void HistoryStart()
+{
+    historyQueue = new ArrayList(sizeof(SongPlay));
+    Database.Connect(HistoryConnected, DB_DEFAULT_CONFIG);
+}
+
+void HistoryRetry(const char[] stage)
+{
+    LogError("[Source Micspam] History %s failed. Retrying with %d pending.", stage, historyQueue.Length);
+    historyWriting = false;
+    Db_Close(historyDb, historyReady);
+    CreateTimer(DB_RECONNECT_DELAY, HistoryReconnect);
+}
+
+public Action HistoryReconnect(Handle timer)
+{
+    Database.Connect(HistoryConnected, DB_DEFAULT_CONFIG);
+    return Plugin_Stop;
+}
+
+public void HistoryConnected(Database db, const char[] error, any data)
+{
+    historyDb = db;
+    if (db == null || !db.SetCharset("utf8mb4"))
+    {
+        HistoryRetry("connection");
+        return;
+    }
+    db.Query(HistorySchema, "CREATE TABLE IF NOT EXISTS source_micspam_history ("
+        ... "id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,"
+        ... "played_at INT UNSIGNED NOT NULL,"
+        ... "title VARCHAR(128) NOT NULL,"
+        ... "artist VARCHAR(96) NULL,"
+        ... "play_token CHAR(32) CHARACTER SET ascii NOT NULL UNIQUE,"
+        ... "INDEX (played_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+}
+
+public void HistorySchema(Database db, DBResultSet results, const char[] error, any data)
+{
+    if (error[0])
+    {
+        LogError("[Source Micspam] History schema: %s", error);
+        HistoryRetry("schema");
+        return;
+    }
+    historyReady = true;
+    HistoryFlush();
+}
+
+void RecordPlay(int timestamp, const char[] title, const char[] artist)
+{
+    SongPlay play;
+    play.timestamp = timestamp;
+    // Keep this ID across retries if the DB committed before a disconnect.
+    FormatEx(play.token, sizeof(play.token), "%08x%08x%08x%08x", timestamp, GetURandomInt(), GetURandomInt(), GetURandomInt());
+    strcopy(play.title, sizeof(play.title), title);
+    strcopy(play.artist, sizeof(play.artist), artist);
+    historyQueue.PushArray(play, sizeof(play));
+    HistoryFlush();
+}
+
+void HistoryFlush()
+{
+    if (!historyReady || historyWriting || !historyQueue.Length) return;
+    SongPlay play;
+    historyQueue.GetArray(0, play, sizeof(play));
+    char query[768];
+    historyDb.Format(query, sizeof(query),
+        "INSERT INTO source_micspam_history (play_token,played_at,title,artist) "
+        ... "VALUES ('%s',%d,'%s',NULLIF('%s','')) ON DUPLICATE KEY UPDATE id=id",
+        play.token, play.timestamp, play.title, play.artist);
+    historyWriting = true;
+    historyDb.Query(HistoryWritten, query);
+}
+
+public void HistoryWritten(Database db, DBResultSet results, const char[] error, any data)
+{
+    if (error[0])
+    {
+        HistoryRetry("insert");
+        return;
+    }
+    historyWriting = false;
+    historyQueue.Erase(0);
+    historySaved++;
+    HistoryFlush();
+}
+
+
 public Plugin myinfo = {
     name = "Source Micspam", author = "Kogasatopia",
     description = "Whale Concert music over the actual SourceTV slot",
-    version = "1.3.0", url = ""
+    version = "1.4.0", url = ""
 };
 
 public Extension __ext_source_micspam = {
@@ -142,6 +246,7 @@ public Action Status(int client, int argc)
     ReplyToCommand(client, "[Source Micspam] Stream %s | last SourceTV #%d | last listeners %d | encoded %d | sent %d | dropped %d | mute remaining %d s",
         Mic_Stats(0) ? "connected" : "idle", lastTV, lastAudience, Mic_Stats(1), Mic_Stats(2), Mic_Stats(3),
         until[client] > GetTime() ? until[client]-GetTime() : 0);
+    if (!client && historyQueue != null) PrintToServer("Song history %s | saved %d | pending %d", historyReady ? "ready" : "waiting", historySaved, historyQueue.Length);
     if (!client) PrintToServer("Track announcements %d | rank cache %s",announcements, RankCacheAvailable() ? "ready" : "unavailable");
     return Plugin_Handled;
 }
@@ -195,6 +300,7 @@ char trackFile[PLATFORM_MAX_PATH];
 void StartTracks(int port)
 {
     if (port != 27015) return;
+    HistoryStart();
     BuildPath(Path_SM, trackFile, sizeof(trackFile), "data/source_micspam.track");
     CreateTimer(0.25, ReadTrack, _, TIMER_REPEAT);
 }
@@ -233,6 +339,7 @@ public Action ReadTrack(Handle timer)
     TrimString(artist);
     int age = GetTime() - StringToInt(stamp);
     if (age < 0 || age > 3 || !title[0] || !enabled.BoolValue || !voiceEnabled.BoolValue) return Plugin_Continue;
+    RecordPlay(StringToInt(stamp), title, artist);
     int owner, tv;
     for (int i=1; i<=MaxClients; i++)
     {
