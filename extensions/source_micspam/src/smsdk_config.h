@@ -11,7 +11,7 @@
 /** Basic information exposed publicly. */
 #define SMEXT_CONF_NAME        "Source Micspam"
 #define SMEXT_CONF_DESCRIPTION "Whale Concert SourceTV audio bridge"
-#define SMEXT_CONF_VERSION     "1.0.1"
+#define SMEXT_CONF_VERSION     "1.2.0"
 #define SMEXT_CONF_AUTHOR      "Kogasatopia"
 #define SMEXT_CONF_URL         "https://www.sourcemod.net/"
 #define SMEXT_CONF_LOGTAG      "SOURCEMIC"

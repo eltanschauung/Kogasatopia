@@ -10,7 +10,17 @@ The default game port is 27015. Other ports require LAN mode for isolated testin
 
 ## Operation
 
-- `sm_source_micspam` gates delivery. `sm_source_micspam_account` identifies the publisher's Steam account for encoding and mute checks. Authentication is through SSH. Leaving TF2 does not disconnect the desktop stream.
+- `sm_source_micspam` gates delivery. `sm_source_micspam_account` identifies the publisher's Steam account for mute checks, RTV and track attribution. Authentication is through SSH. Leaving TF2 does not disconnect the desktop stream.
 - `sm_sourcemic` shows transport state, the last speaker slot and recipient count, cumulative frames, sends, queue drops and personal mute time. Sleeping servers can remove SourceTV. Delivery requires a real connected TV client, active recipients with loaded cookies, and permission to hear that slot.
-- Input is 24 kHz mono signed little-endian 16-bit PCM. One 20 ms Opus audio frame at an 80 kb/s target is wrapped as Steam voice and reused for all eligible listeners. Sustained silence is skipped. The receiver drops queued audio to bound latency.
+- Input is 24 kHz mono signed little-endian 16-bit PCM. One 20 ms Opus audio frame at an 80 kb/s target is encoded once for all eligible listeners. The Steam voice header uses the engine's game server Steam ID, separate from the publisher's mic. Until a valid server ID is available the bridge drains input without broadcasting. Each connection advances its own 16-bit packet index only on successful sends. Mutes and publisher pauses leave that index intact. The console version of `sm_sourcemic` reports identity availability, skipped frames while waiting for the ID, and failed send requests separately from queue drops. Sustained silence is skipped. The receiver drops queued audio to bound latency.
 - Test on a private server with a known tone in VLC. Verify the SourceTV HUD and tone in captured TF2 audio, toggle both commands, reload the plugin while muted and recheck the expiry. Check a targeted admin mute separately. Use silence to check production connectivity.
+
+## Packet regression test
+
+Run `bash tests/voice.sh >/dev/null` on the build host. The test exercises the extension's real encoder and TF2 bit buffers for 66,000 frames with 32 simulated recipients, checking CRCs, sequence rollover, join and mute gaps, slot reuse, a publisher reconnect and a rejected send. Stdout contains the first 36 seconds of one simulated listener's test packets for offline decoder checks. It never connects to a running server.
+
+The 1.2 bridge uses 80 kb/s constant bitrate (222 bytes per Steam packet),
+six frames of initial buffering and bounded drift correction. The server
+console sm_sourcemic reports input underflows, rebuffer events, late game
+ticks and queue depth. A hibernating server can drop input without listeners.
+These counters do not measure client UDP loss or local mixer underruns.

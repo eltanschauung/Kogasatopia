@@ -1,6 +1,7 @@
 // TF2 Linux. Only local, same-UID PCM input, driven by the SourcePawn game frame.
 #include "smsdk_ext.h"
 #include <ISDKTools.h>
+#include <steam/steamclientpublic.h>
 #include <iserver.h>
 #include <iclient.h>
 #include <inetmessage.h>
@@ -35,9 +36,24 @@ int64_t lastInput=0, due=0;
 unsigned frames=0, sent=0, dropped=0;
 OpusEncoder *encoder;
 constexpr int samples=480, bytes=samples*2;
-int16_t pcm[samples*16];
+// Separate the SSH input queue from the fixed-size encoder input.
+int16_t queue[samples*48], pcm[samples];
+constexpr int preload=6, target=5, maxQueue=18;
+unsigned underruns=0, rebuffers=0, lateTicks=0, trimmed=0;
+int missing=0;
+int quietFrames=0;
 int used=0;
-uint16_t sequence=0;
+// TF2 routes by slot, Steam decodes by the ID inside the voice payload.
+// Never reuse the publisher's microphone ID or share its sequence space.
+uint64_t voiceId=0;
+struct Delivery {
+    int userId;
+    uint16_t next;
+};
+Delivery listeners[ABSOLUTE_PLAYER_LIMIT]={};
+unsigned sendFailed=0, waitingForId=0;
+uint16_t packetSequence=0;
+bool stamped=false;
 unsigned char packet[768];
 int length=0;
 bool silent=true;
@@ -70,7 +86,7 @@ public:
 
 void disconnect() {
     if (peer!=-1) close(peer);
-    peer=-1; used=0; length=0; silent=true; due=0;
+    peer=-1; used=0; length=0; silent=true; due=0; missing=quietFrames=0;
 }
 void shutdownBridge() {
     disconnect();
@@ -78,6 +94,12 @@ void shutdownBridge() {
     listener=-1;
     if(encoder) opus_encoder_destroy(encoder);
     encoder=nullptr;
+}
+
+bool configureEncoder() {
+    // OPUS_SET_BITRATE, OPUS_SET_COMPLEXITY, OPUS_SET_VBR(false).
+    return encoder && !opus_encoder_ctl(encoder,4002,80000)
+        && !opus_encoder_ctl(encoder,4010,6) && !opus_encoder_ctl(encoder,4006,0);
 }
 
 cell_t openBridge(IPluginContext*,const cell_t *args) {
@@ -107,30 +129,108 @@ cell_t openBridge(IPluginContext*,const cell_t *args) {
     listener=fd;
     int err=0;
     encoder=opus_encoder_create(24000,1,2049,&err); // OPUS_APPLICATION_AUDIO
-    if(!encoder || opus_encoder_ctl(encoder,4002,80000) || opus_encoder_ctl(encoder,4010,6)
+    if(!configureEncoder()
         || listen(listener,1)) {shutdownBridge();return 0;}
     return 1;
 }
 
-bool encode(uint32_t account) {
+bool encode(uint64_t id) {
     bool quiet=true;
     for(int i=0;i<samples;i++) if(pcm[i]>1 || pcm[i]<-1) {quiet=false;break;}
+    // Keep the client's playout buffer alive through short silence.
     if(quiet && silent) return false;
+    if(quiet) quietFrames++; else quietFrames=0;
     if(silent) opus_encoder_ctl(encoder,4028); // OPUS_RESET_STATE
-    silent=quiet;
+    silent=quietFrames>=10;
     // Steam voice, 24 kHz mono, 20 ms indexed Opus frame, little endian.
-    uint64_t id=0x0110000100000000ULL | account;
+    if(voiceId!=id) {
+        voiceId=id;
+        memset(listeners,0,sizeof(listeners));
+    }
     memcpy(packet,&id,8);
     packet[8]=11; packet[9]=0xc0; packet[10]=0x5d; packet[11]=6;
     int n=opus_encode(encoder,pcm,samples,packet+18,sizeof(packet)-22);
     if(n<=0) return false;
     uint16_t block=n+4, size=n;
-    memcpy(packet+12,&block,2); memcpy(packet+14,&size,2); memcpy(packet+16,&sequence,2);
-    sequence++;
-    uint32_t crc=crc32(0,packet,n+18);
-    memcpy(packet+n+18,&crc,4);
+    memcpy(packet+12,&block,2); memcpy(packet+14,&size,2);
     length=n+22;
+    stamped=false;
     frames++;
+    return true;
+}
+
+// One Opus encode per frame. Listeners with the same index reuse the CRC.
+// Keep continuity across music pauses, opt-outs, and publisher reconnects.
+// A new connection reusing an old player slot starts at index zero.
+Delivery &prepare(int slot, int userId) {
+    Delivery &state=listeners[slot];
+    if(state.userId!=userId) state={userId,0};
+    if(!stamped || packetSequence!=state.next) {
+        packetSequence=state.next;
+        memcpy(packet+16,&packetSequence,2);
+        uint32_t crc=crc32(0,packet,length-4);
+        memcpy(packet+length-4,&crc,4);
+        stamped=true;
+    }
+    return state;
+}
+
+bool complete(Delivery &state,bool ok) {
+    if(!ok) {sendFailed++;return false;}
+    state.next++;
+    sent++;
+    return true;
+}
+
+uint64_t serverIdentity() {
+    const CSteamID *id=engine ? engine->GetGameServerSteamID() : nullptr;
+    if(!id || !id->IsValid() || !id->BGameServerAccount() || id->BBlankAnonAccount()) return 0;
+    return id->ConvertToUint64();
+}
+
+// Run on the server clock. Short transport stalls drain the reserve, not
+// the listener's buffer. Smoothly correct for sender/server clock drift.
+bool playout(int64_t now) {
+    auto buf=reinterpret_cast<unsigned char*>(queue);
+    if(used>bytes*maxQueue) {
+        int skip=used/bytes-preload;
+        dropped+=skip;
+        used-=skip*bytes;
+        memmove(buf,buf+skip*bytes,used);
+    }
+    if(!due) {
+        if(used<bytes*preload) return false;
+        due=now;
+    }
+    if(now<due) return false;
+    if(now-due>80) {lateTicks++;due=now;}
+    due+=20;
+    if(used<bytes) {
+        underruns++;
+        if(++missing>3) {
+            missing=0; due=0; rebuffers++;
+            return false;
+        }
+        // A bounded silence fill preserves timestamps without repeating audio.
+        memset(pcm,0,sizeof(pcm));
+        return true;
+    }
+    missing=0;
+    // Deadband for normal 20ms batching. Never change speed by more than
+    // one sample per frame (~0.21%). Carry partial reads to the next tick.
+    int take=samples;
+    if(used<(target-1)*bytes) take--;
+    else if(used>(target+2)*bytes) take++;
+    if(take==samples) memcpy(pcm,queue,bytes);
+    else {
+        trimmed++;
+        for(int i=0;i<samples;i++) {
+            int pos=i*take, j=pos/samples, frac=pos%samples;
+            pcm[i]=(queue[j]*(samples-frac)+queue[j+1]*frac)/samples;
+        }
+    }
+    used-=take*2;
+    memmove(buf,buf+take*2,used);
     return true;
 }
 
@@ -145,43 +245,36 @@ cell_t pump(IPluginContext*,const cell_t *args) {
         else {disconnect();peer=fd;lastInput=now;}
     }
     if(peer<0) return 0;
-    auto buf=reinterpret_cast<unsigned char*>(pcm);
-    int count=recv(peer,buf+used,sizeof(pcm)-used,0);
+    auto buf=reinterpret_cast<unsigned char*>(queue);
+    int count=recv(peer,buf+used,sizeof(queue)-used,0);
     if(!count || (count<0 && errno!=EAGAIN && errno!=EINTR) || now-lastInput>4000) {
         disconnect(); return 0;
     }
     if(count>0) {used+=count;lastInput=now;}
-    if(used>bytes*9) {
-        int skip=used/bytes-4;
-        dropped+=skip;
-        used-=skip*bytes;
-        memmove(buf,buf+skip*bytes,used);
-    }
-    if(!due && used<bytes*3) return 0;
-    if(now<due || used<bytes) return 0;
-    due=(now-due>80 ? now : due)+20;
-    bool ready=encode(args[1]);
-    used-=bytes;
-    memmove(buf,buf+bytes,used);
-    return ready;
+    if(!playout(now)) return 0;
+    const uint64_t id=serverIdentity();
+    if(!id) waitingForId++;
+    return id && encode(id);
 }
 cell_t deliver(IPluginContext*,const cell_t *args) {
     if(!sdk || !length) return 0;
     IServer *sv=sdk->GetIServer();
     int tv=args[1]-1, to=args[2]-1;
-    if(!sv || tv<0 || to<0 || tv>=sv->GetClientCount() || to>=sv->GetClientCount()) return 0;
+    if(!sv || tv<0 || to<0 || to>=ABSOLUTE_PLAYER_LIMIT || tv>=sv->GetClientCount() || to>=sv->GetClientCount()) return 0;
     auto sender=sv->GetClient(tv);
     auto receiver=sv->GetClient(to);
     if(!sender || !sender->IsHLTV() || !sender->IsConnected() || sender->GetPlayerSlot()!=tv ||
        !receiver || receiver->IsFakeClient() || !receiver->IsActive() ||
        receiver->GetPlayerSlot()!=to || !receiver->IsHearingClient(tv)) return 0;
+    Delivery &state=prepare(to,receiver->GetUserID());
     VoiceMessage msg(tv);
-    if(!receiver->SendNetMsg(msg)) return 0;
-    sent++;
-    return 1;
+    return complete(state,receiver->SendNetMsg(msg));
 }
 cell_t stats(IPluginContext*,const cell_t *args) {
-    switch(args[1]) {case 0:return peer>=0;case 1:return frames;case 2:return sent;default:return dropped;}
+    switch(args[1]) {case 0:return peer>=0;case 1:return frames;case 2:return sent;
+        case 3:return dropped;case 4:return sendFailed;case 5:return waitingForId;
+        case 6:return serverIdentity()!=0;case 7:return underruns;case 8:return rebuffers;
+        case 9:return lateTicks;case 10:return used/48;case 11:return trimmed;default:return 0;}
 }
 cell_t stop(IPluginContext*,const cell_t*) {shutdownBridge();return 0;}
 const sp_nativeinfo_t natives[]={

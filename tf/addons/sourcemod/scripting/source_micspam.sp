@@ -115,7 +115,7 @@ public void HistoryWritten(Database db, DBResultSet results, const char[] error,
 public Plugin myinfo = {
     name = "Source Micspam", author = "Kogasatopia",
     description = "Whale Concert music over the actual SourceTV slot",
-    version = "1.6.1", url = ""
+    version = "1.8.0", url = ""
 };
 
 public Extension __ext_source_micspam = {
@@ -239,7 +239,7 @@ public void OnPluginStart()
     // The MGE process shares the plugin directory but must never receive this stream.
     int port = GetCommandLineParamInt("-port", FindConVar("hostport").IntValue);
     if (port != 27015 && !FindConVar("sv_lan").BoolValue) return;
-    publisher = CreateConVar("sm_source_micspam_account", "155268469", "Publisher Steam account number for voice identity and mute handling");
+    publisher = CreateConVar("sm_source_micspam_account", "155268469", "Publisher Steam account number for permissions, track attribution and mute handling");
     enabled = CreateConVar("sm_source_micspam", "1", "Allow music from the private Whale Concert socket");
     voiceEnabled = FindConVar("sv_voiceenable");
     codec = FindConVar("sv_voicecodec");
@@ -335,6 +335,10 @@ public Action Status(int client, int argc)
     ReplyToCommand(client, "[Source Micspam] Stream %s | last SourceTV #%d | last listeners %d | encoded %d | sent %d | dropped %d | mute remaining %d s",
         Mic_Stats(0) ? "connected" : "idle", lastTV, lastAudience, Mic_Stats(1), Mic_Stats(2), Mic_Stats(3),
         until[client] > GetTime() ? until[client]-GetTime() : 0);
+    if (!client) PrintToServer("Voice ID %s | frames without ID %d | send failures %d",
+        Mic_Stats(6) ? "game server" : "unavailable", Mic_Stats(5), Mic_Stats(4));
+    if (!client) PrintToServer("Music queue %d ms | underflows %d | rebuffers %d | late ticks %d | drift corrections %d",
+        Mic_Stats(10), Mic_Stats(7), Mic_Stats(8), Mic_Stats(9), Mic_Stats(11));
     if (!client && historyQueue != null) PrintToServer("Song history %s | saved %d | pending %d", historyReady ? "ready" : "waiting", historySaved, historyQueue.Length);
     if (!client) PrintToServer("Track announcements %d | rank cache %s",announcements, RankCacheAvailable() ? "ready" : "unavailable");
     return Plugin_Handled;
