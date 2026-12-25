@@ -49,6 +49,8 @@ uint64_t voiceId=0;
 struct Delivery {
     int userId;
     uint16_t next;
+    unsigned pending, failures, recovered, resets;
+    int64_t lastSuccess, resume, cooldown;
 };
 Delivery listeners[ABSOLUTE_PLAYER_LIMIT]={};
 unsigned sendFailed=0, waitingForId=0;
@@ -162,22 +164,46 @@ bool encode(uint64_t id) {
 // One Opus encode per frame. Listeners with the same index reuse the CRC.
 // Keep continuity across music pauses, opt-outs, and publisher reconnects.
 // A new connection reusing an old player slot starts at index zero.
-Delivery &prepare(int slot, int userId) {
+// Only signal short, unintentional gaps. Long jumps would make Steam
+// synthesize up to 200 ms even after a deliberate pause or mute.
+Delivery &listenerState(int slot, int userId) {
     Delivery &state=listeners[slot];
-    if(state.userId!=userId) state={userId,0};
-    if(!stamped || packetSequence!=state.next) {
-        packetSequence=state.next;
+    if(state.userId!=userId) {state={}; state.userId=userId;}
+    return state;
+}
+
+bool prepare(Delivery &state, int64_t now) {
+    if(now<state.resume) return false;
+    if(now-state.lastSuccess>120) state.pending=0;
+    uint16_t index=uint16_t(state.next+state.pending);
+    if(!stamped || packetSequence!=index) {
+        packetSequence=index;
         memcpy(packet+16,&packetSequence,2);
         uint32_t crc=crc32(0,packet,length-4);
         memcpy(packet+length-4,&crc,4);
         stamped=true;
     }
-    return state;
+    return true;
 }
 
-bool complete(Delivery &state,bool ok) {
-    if(!ok) {sendFailed++;return false;}
-    state.next++;
+bool complete(Delivery &state,bool ok,int64_t now) {
+    if(!ok) {
+        sendFailed++; state.failures++;
+        if(state.lastSuccess && now-state.lastSuccess<=120 && ++state.pending>=4) {
+            state.pending=0;
+            // Drain a persistently starved channel, at most once per minute.
+            if(now>=state.cooldown) {
+                state.resume=now+750;
+                state.cooldown=now+60000;
+                state.resets++;
+            }
+        }
+        return false;
+    }
+    state.recovered+=state.pending;
+    state.next=uint16_t(state.next+state.pending+1);
+    state.pending=0;
+    state.lastSuccess=now;
     sent++;
     return true;
 }
@@ -266,11 +292,23 @@ cell_t deliver(IPluginContext*,const cell_t *args) {
     if(!sender || !sender->IsHLTV() || !sender->IsConnected() || sender->GetPlayerSlot()!=tv ||
        !receiver || receiver->IsFakeClient() || !receiver->IsActive() ||
        receiver->GetPlayerSlot()!=to || !receiver->IsHearingClient(tv)) return 0;
-    Delivery &state=prepare(to,receiver->GetUserID());
+    Delivery &state=listenerState(to,receiver->GetUserID());
+    const int64_t now=nowMs();
+    if(!prepare(state,now)) return 0;
     VoiceMessage msg(tv);
-    return complete(state,receiver->SendNetMsg(msg));
+    return complete(state,receiver->SendNetMsg(msg),now);
 }
 cell_t stats(IPluginContext*,const cell_t *args) {
+    if(args[0]>=3 && args[2]>0 && args[2]<=ABSOLUTE_PLAYER_LIMIT) {
+        const Delivery &s=listeners[args[2]-1];
+        if(s.userId!=args[3]) return 0;
+        switch(args[1]) {
+            case 12:return s.failures;
+            case 13:return s.recovered;
+            case 14:return s.resets;
+            default:return 0;
+        }
+    }
     switch(args[1]) {case 0:return peer>=0;case 1:return frames;case 2:return sent;
         case 3:return dropped;case 4:return sendFailed;case 5:return waitingForId;
         case 6:return serverIdentity()!=0;case 7:return underruns;case 8:return rebuffers;

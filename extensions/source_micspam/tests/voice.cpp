@@ -38,6 +38,23 @@ int main(){
   CHECK(playout(1200));
   disconnect();
   fprintf(stderr,"PASS 15 min pacing, drift, transport stalls and restart\n");
+  length=222; // Valid packet bounds for isolated sequence tests.
+  Delivery probe={};
+  probe.next=65534;
+  CHECK(complete(probe,true,1000));
+  for(int i=1;i<=3;i++) CHECK(!complete(probe,false,1000+20*i));
+  CHECK(prepare(probe,1080) && packetSequence==2);
+  CHECK(complete(probe,true,1080) && probe.recovered==3 && probe.next==3);
+  for(int i=1;i<=4;i++) CHECK(!complete(probe,false,1080+20*i));
+  CHECK(!prepare(probe,1909) && prepare(probe,1910) && packetSequence==3);
+  CHECK(complete(probe,true,1910));
+  for(int i=1;i<=4;i++) CHECK(!complete(probe,false,1910+20*i));
+  CHECK(prepare(probe,2010) && probe.resets==1);
+  CHECK(complete(probe,true,2010));
+  CHECK(!complete(probe,false,2030));
+  CHECK(prepare(probe,5000) && !probe.pending);
+  CHECK(probe.failures==12);
+  sent=sendFailed=0;
   unsigned expected[32]={};
   for(int j=0;j<66000;j++) {
     for(int i=0;i<samples;i++) pcm[i]=12000*sin(2*M_PI*997*(i+j*samples)/24000.);
@@ -47,8 +64,10 @@ int main(){
       // Staggered arrivals and re-entry after a mute. Slot 9 later changes users.
       if(k && (j<k*51 || (j>=2400 && j<3400+k)))continue;
       if(k==9 && j==5000)expected[k]=0;
-      Delivery &state=prepare(k,j>=5000 && k==9 ? 105 : 11+k);
-      CHECK(state.next==uint16_t(expected[k]));
+      Delivery &state=listenerState(k,j>=5000 && k==9 ? 105 : 11+k);
+      int64_t now=1000+20*j;
+      CHECK(prepare(state,now));
+      CHECK(packetSequence==uint16_t(expected[k]));
       VoiceMessage v(32);
       int buffer[512]={};
       bf_write wr(buffer,sizeof(buffer));
@@ -63,8 +82,8 @@ int main(){
       uint32_t crc=crc32(0,check,length-4);
       CHECK(!memcmp(check+length-4,&crc,4));
       bool success=!(j==2000 && k==1);
-      CHECK(complete(state,success)==success);
-      if(success)expected[k]++;
+      CHECK(complete(state,success,now)==success);
+      expected[k]++;
       if(k==0 && j<1800)fwrite(check,1,length,stdout);
     }
   }

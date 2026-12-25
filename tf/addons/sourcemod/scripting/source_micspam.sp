@@ -115,7 +115,7 @@ public void HistoryWritten(Database db, DBResultSet results, const char[] error,
 public Plugin myinfo = {
     name = "Source Micspam", author = "Kogasatopia",
     description = "Whale Concert music over the actual SourceTV slot",
-    version = "1.8.0", url = ""
+    version = "1.9.0", url = ""
 };
 
 public Extension __ext_source_micspam = {
@@ -124,7 +124,7 @@ public Extension __ext_source_micspam = {
 native bool Mic_Open(int port);
 native bool Mic_Frame(int account);
 native bool Mic_Send(int source, int receiver);
-native int Mic_Stats(int field);
+native int Mic_Stats(int field, int slot=0, int userid=0);
 native void Mic_Close();
 
 #define DURATION 43200
@@ -139,6 +139,9 @@ ConVar voiceEnabled;
 int lastTV;
 int lastAudience;
 float lastDelivered[MAXPLAYERS+1];
+float resumeMusic[MAXPLAYERS+1];
+float nextFix[MAXPLAYERS+1];
+int fixCount[MAXPLAYERS+1];
 
 public APLRes AskPluginLoad2(Handle self, bool late, char[] error, int maxlen)
 {
@@ -249,6 +252,7 @@ public void OnPluginStart()
     // post hook. Never consume targeted admin actions or console invocations.
     AddCommandListener(OnMutePost, "sm_mute");
     AddCommandListener(OnSay, "say_team");
+    RegConsoleCmd("sm_musicfix", FixMusic, "Drain and resume your SourceTV music stream");
     RegConsoleCmd("sm_sourcemic", Status, "Show SourceTV music status");
     if (!Mic_Open(port)) SetFailState("Cannot open private Whale Concert input or SDKTools server");
     RegPluginLibrary("source_micspam");
@@ -278,6 +282,8 @@ public void OnClientDisconnect(int client)
 {
     pendingTeam[client] = false;
     lastDelivered[client] = 0.0;
+    resumeMusic[client] = nextFix[client] = 0.0;
+    fixCount[client] = 0;
     until[client] = 0;
     ready[client] = false;
 }
@@ -329,6 +335,25 @@ public Action OnSay(int client, const char[] command, int argc)
         CPrintToChat(client, "{axis}[Source Micspam]{default} Unmuted SourceTV micspam. Use {gold}!mute{default} again to toggle.");
     return Plugin_Stop;
 }
+public Action FixMusic(int client, int argc)
+{
+    if (!running || !client || !IsClientInGame(client) || IsFakeClient(client)) return Plugin_Handled;
+    float now = GetEngineTime();
+    if (now < nextFix[client]) return Plugin_Handled;
+    nextFix[client] = now + 10.0;
+    // Only suppress delivery. Normal rank, mute and voice checks still gate resumption.
+    if (Mic_Stats(0) && lastDelivered[client] > 0.0 && now - lastDelivered[client] < 3.0)
+    {
+        resumeMusic[client] = now + 1.0;
+        fixCount[client]++;
+        if (CanReceiveChat(client))
+            CPrintToChat(client, "{axis}[Source Micspam]{default} Refreshing your audio in one second.");
+    }
+    else if (CanReceiveChat(client))
+        CPrintToChat(client, "{axis}[Source Micspam]{default} No recent music to refresh.");
+    return Plugin_Handled;
+}
+
 public Action Status(int client, int argc)
 {
     if (client && !CanReceiveChat(client)) return Plugin_Handled;
@@ -339,6 +364,17 @@ public Action Status(int client, int argc)
         Mic_Stats(6) ? "game server" : "unavailable", Mic_Stats(5), Mic_Stats(4));
     if (!client) PrintToServer("Music queue %d ms | underflows %d | rebuffers %d | late ticks %d | drift corrections %d",
         Mic_Stats(10), Mic_Stats(7), Mic_Stats(8), Mic_Stats(9), Mic_Stats(11));
+    if (!client)
+    {
+        for (int i=1; i<=MaxClients; i++)
+        {
+            if (!IsClientInGame(i) || IsFakeClient(i) || !lastDelivered[i]) continue;
+            int uid = GetClientUserId(i);
+            PrintToServer("Music #%d | failed %d | gap frames signalled %d | auto drains %d | manual %d | net loss %.2f%% choke %.2f%%",
+                uid, Mic_Stats(12,i,uid), Mic_Stats(13,i,uid), Mic_Stats(14,i,uid), fixCount[i],
+                GetClientAvgLoss(i,NetFlow_Outgoing)*100.0, GetClientAvgChoke(i,NetFlow_Outgoing)*100.0);
+        }
+    }
     if (!client && historyQueue != null) PrintToServer("Song history %s | saved %d | pending %d", historyReady ? "ready" : "waiting", historySaved, historyQueue.Length);
     if (!client) PrintToServer("Track announcements %d | rank cache %s",announcements, RankCacheAvailable() ? "ready" : "unavailable");
     return Plugin_Handled;
@@ -367,8 +403,10 @@ public void OnGameFrame()
     }
     if (!lastTV || !RankCacheAvailable() || (owner && (GetClientListeningFlags(owner) & VOICE_MUTED))) return;
     int now = GetTime();
+    float clock = GetEngineTime();
     for (int i=1; i<=MaxClients; i++)
     {
+        if (clock < resumeMusic[i]) continue;
         if (!ready[i] || !IsClientInGame(i) || IsFakeClient(i)) continue;
         if (IsClientMuted(i,lastTV) || GetListenOverride(i,lastTV) == Listen_No) continue;
         if (owner && i != owner && (IsClientMuted(i,owner) || GetListenOverride(i,owner) == Listen_No)) continue;

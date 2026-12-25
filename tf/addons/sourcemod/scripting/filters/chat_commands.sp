@@ -128,6 +128,7 @@ bool Filters_IsPrivateChatCommand(const char[] message)
     return StrEqual(token, "!gradient", false) || StrEqual(token, "/gradient", false)
         || StrEqual(token, "!sprayban", false) || StrEqual(token, "/sprayban", false)
         || StrEqual(token, "!hue", false) || StrEqual(token, "/hue", false)
+        || StrEqual(token, "!musicfix", false) || StrEqual(token, "/musicfix", false)
         || StrEqual(token, "!mutemode", false) || StrEqual(token, "/mutemode", false);
 }
 

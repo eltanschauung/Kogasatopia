@@ -12,7 +12,7 @@ The default game port is 27015. Other ports require LAN mode for isolated testin
 
 - `sm_source_micspam` gates delivery. `sm_source_micspam_account` identifies the publisher's Steam account for mute checks, RTV and track attribution. Authentication is through SSH. Leaving TF2 does not disconnect the desktop stream.
 - `sm_sourcemic` shows transport state, the last speaker slot and recipient count, cumulative frames, sends, queue drops and personal mute time. Sleeping servers can remove SourceTV. Delivery requires a real connected TV client, active recipients with loaded cookies, and permission to hear that slot.
-- Input is 24 kHz mono signed little-endian 16-bit PCM. One 20 ms Opus audio frame at an 80 kb/s target is encoded once for all eligible listeners. The Steam voice header uses the engine's game server Steam ID, separate from the publisher's mic. Until a valid server ID is available the bridge drains input without broadcasting. Each connection advances its own 16-bit packet index only on successful sends. Mutes and publisher pauses leave that index intact. The console version of `sm_sourcemic` reports identity availability, skipped frames while waiting for the ID, and failed send requests separately from queue drops. Sustained silence is skipped. The receiver drops queued audio to bound latency.
+- Input is 24 kHz mono signed little-endian 16-bit PCM. One 20 ms Opus audio frame at an 80 kb/s target is encoded once for all eligible listeners. The Steam voice header uses the engine's game server Steam ID, separate from the publisher's mic. Until a valid server ID is available the bridge drains input without broadcasting. Each connection has a separate 16-bit packet index. Mutes and publisher pauses do not consume indexes. The console version of `sm_sourcemic` reports identity availability, skipped frames while waiting for the ID, and failed send requests separately from queue drops. Sustained silence is skipped. The receiver drops queued audio to bound latency.
 - Test on a private server with a known tone in VLC. Verify the SourceTV HUD and tone in captured TF2 audio, toggle both commands, reload the plugin while muted and recheck the expiry. Check a targeted admin mute separately. Use silence to check production connectivity.
 
 ## Packet regression test
@@ -24,3 +24,22 @@ six frames of initial buffering and bounded drift correction. The server
 console sm_sourcemic reports input underflows, rebuffer events, late game
 ticks and queue depth. A hibernating server can drop input without listeners.
 These counters do not measure client UDP loss or local mixer underruns.
+
+## Listener recovery (extension 1.3 and plugin 1.9)
+
+For up to three consecutive rejected sends shortly after a successful send,
+skip the missing sequence numbers on the next packet. Steam can then account
+for those missing 20 ms intervals. Four consecutive failures within 120 ms
+of the last success pause that listener for 750 ms, at most once per minute.
+Long pauses resume without a sequence jump. Other listeners keep playing.
+
+Use `!musicfix` or `sm_musicfix` to pause only your delivery for one second
+and let the client drain its voice buffer. It requires recent playback and
+has a ten-second cooldown. It never modifies cookies or forces a client command.
+Normal permission checks apply to every resumed frame. Install filters.smx
+with the plugin to keep the command private.
+
+Run `sm_sourcemic` in the server console during an incident. Compare failed
+sends, signalled gaps, automatic drains and manual requests by user ID.
+Outgoing loss and choke are connection-wide estimates. Successful server
+sends do not establish client receipt or mixer health.
