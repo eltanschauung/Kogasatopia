@@ -136,6 +136,7 @@ public Action PollDonations(Handle timer)
     char sql[4096];
     FormatEx(sql, sizeof(sql),
         "SELECT id,steam,gems FROM kg_rewards WHERE mail_id IS NULL AND ((LEFT(source_id,3)='pi_' AND gems IN (500,2500,5000,10000)) "
+        ... "OR (LEFT(source_id,3)='sp_' AND gems=0) "
         ... "OR (LEFT(source_id,3)='in_' AND first_invoice=1 AND gems IN (1000,2000,4000))) AND steam IN (%s) "
         ... "AND NOT EXISTS (SELECT 1 FROM mail_bans WHERE steamid64=BINARY kg_rewards.steam) "
         ... "AND EXISTS (SELECT 1 FROM kg_environment WHERE singleton=1 AND mode_name='live') ORDER BY id LIMIT 30", ids);
@@ -240,22 +241,33 @@ public void Rewards(Database db, DBResultSet rows, const char[] error, any data)
         int amount = rows.FetchInt(2);
         char steam[32], key[64], body[192];
         rows.FetchString(1, steam, sizeof(steam));
-        if (id <= 0 || (amount != 500 && amount != 2500 && amount != 5000 && amount != 10000 && amount != 1000 && amount != 2000 && amount != 4000))
+        bool silent = data && amount == 0;
+        if (id <= 0 || (!silent && amount != 500 && amount != 2500 && amount != 5000 && amount != 10000 && amount != 1000 && amount != 2000 && amount != 4000))
             continue;
         FormatEx(key, sizeof(key), "kg:donation:%d", id);
         int client = data ? Kogasa_FindClientBySteamId64(steam) : 0;
         if (data && !DonationReady(client)) continue;
 
-        // Queue time, authenticated session serial and USD value (zero for renewals).
+        // Zero announcement value for renewals and private receipts.
         int info[3];
         if (pending.GetArray(key, info, sizeof(info)) && GetTime() - info[0] < 120)
             continue;
-        FormatEx(body, sizeof(body), "Thank you for supporting Kogasatopia! Redeem the attachment to collect %d Gems.", amount);
-        if (ServerMail_SendCurrencySteamId("", "kogasa.tf", steam, "Kogasatopia supporter reward", body, amount, key))
+        bool queued;
+        if (silent)
+        {
+            queued = ServerMail_SendCustomSteamId("", "kogasa.tf", steam, "Thank you for your support!",
+                "Your silent donation was received. Thank you for supporting Kogasatopia!", key);
+        }
+        else
+        {
+            FormatEx(body, sizeof(body), "Thank you for supporting Kogasatopia! Redeem the attachment to collect %d Gems.", amount);
+            queued = ServerMail_SendCurrencySteamId("", "kogasa.tf", steam, "Kogasatopia supporter reward", body, amount, key);
+        }
+        if (queued)
         {
             info[0] = GetTime();
             info[1] = data ? GetClientSerial(client) : 0;
-            info[2] = data ? amount / 100 : 0;
+            info[2] = data && !silent ? amount / 100 : 0;
             pending.SetArray(key, info, sizeof(info));
         }
     }
