@@ -124,7 +124,10 @@ void WeaponsCustomAttributes_OnEntityCreated(int entity) {
  * cleaned up.
  */
 public void WeaponsCustomAttributes_OnItemSpawnPost(int entity) {
-	if (!WeaponsCustomAttributes_GetStruct(entity, .validate = true)) {
+	// Always validate carried tokens, including on a dropped weapon.
+	// Empty forwards cannot contribute any keys.
+	if (!WeaponsCustomAttributes_GetStruct(entity, .validate = true)
+			&& GetForwardFunctionCount(g_WeaponsCustomAttributesForward) > 0) {
 		KeyValues customAttributes = new KeyValues("CustomAttributes");
 
 		Action result;

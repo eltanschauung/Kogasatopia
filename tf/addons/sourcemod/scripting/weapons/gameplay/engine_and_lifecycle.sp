@@ -220,9 +220,23 @@ void WeaponsGameplay_RegisterNatives()
 	CreateNative("Weapons_CanClassUseWeapon", Native_CanClassUseWeapon);
 }
 
+// Inventory and condition forwards update the fast-path flags. Rotate one
+// additional client each frame to recover from late loads and class changes
+// made outside TF2's usual event path. No cached slot grants permission.
+bool g_WatchMedic[MAXPLAYERS + 1], g_WatchBonk[MAXPLAYERS + 1];
+static int s_WatchCursor;
+
+void WeaponsGameplay_WatchClass(int client)
+{
+	g_WatchMedic[client] = TF2_GetPlayerClass(client) == TFClass_Medic;
+	g_WatchBonk[client] = TF2_IsPlayerInCondition(client, TFCond_Bonked);
+}
+
 stock void ResetClientArrays(int client)
 {
 	if (!Weapons_IsValidPlayerIndex(client)) return;
+	g_WatchMedic[client] = g_WatchBonk[client] = false;
+	tf2_players[client].bonkFrame = 0;
 	WeaponsGameplay_ClearPipebombWearerAttribute(client);
 	WeaponsGameplay_ClearStickyFizzleWearerAttribute(client);
 	BlastJumpJarate_ClearPending(client);
@@ -291,6 +305,7 @@ void WeaponsGameplay_OnPluginStart(GameData conf) {
 			if (IsClientInGame(i))
 			{
 				ResetClientArrays(i);
+				WeaponsGameplay_WatchClass(i);
 				// Ensure all damage/trace hooks are installed for clients that are already in-game
 				SDKHook(i, SDKHook_OnTakeDamage, OnTakeDamage);
 				SDKHook(i, SDKHook_WeaponSwitch, OnWeaponSwitch);
@@ -603,15 +618,20 @@ void WeaponsProfiled_OnGameFrame()
 	if (!WeaponsGameplay_IsEnabled()) return;
 	Plasma_OnFrame();
 
+	if (++s_WatchCursor > MaxClients) s_WatchCursor = 1;
 	for (int client = 1; client <= MaxClients; client++)
 	{
+		bool harvest = tf2_players[client].harvesterRevengeReady || tf2_players[client].harvesterCritBoostApplied;
+		if (!harvest && !g_WatchMedic[client] && !g_WatchBonk[client]
+				&& !tf2_players[client].lastUberMedigunDefIndex && client != s_WatchCursor) continue;
 		if (!IsClientInGame(client)) continue;
-		if (tf2_players[client].harvesterRevengeReady || tf2_players[client].harvesterCritBoostApplied)
-			Harvester_SyncCritBoost(client);
+		if (harvest) Harvester_SyncCritBoost(client);
 		if (!IsPlayerAlive(client)) continue;
 
-		VitaSaw_CacheLiveCharge(client);
-		if (TF2_IsPlayerInCondition(client, TFCond_Bonked))
+		if (client == s_WatchCursor) WeaponsGameplay_WatchClass(client);
+		if (g_WatchMedic[client] || tf2_players[client].lastUberMedigunDefIndex)
+			VitaSaw_CacheLiveCharge(client);
+		if (g_WatchBonk[client] && TF2_IsPlayerInCondition(client, TFCond_Bonked))
 			tf2_players[client].bonkFrame = GetGameTickCount();
 	}
 }

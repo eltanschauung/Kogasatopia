@@ -25,7 +25,7 @@ void PrecacheConfiguredHats()
 				char model[PLATFORM_MAX_PATH];
 				strcopy(model, sizeof(model), g_HatClassVariants[i][classIndex].model);
 				if (model[0] && FileExists(model, true))
-					PrecacheModel(model, true);
+					g_HatModelIndex[i][classIndex] = PrecacheModel(model, true);
 				else
 					LogError("[CustomHats] Missing model for %s class %d: %s", g_Hats[i].id, classIndex, model);
 			}
@@ -40,6 +40,7 @@ void LoadConfig()
 	for (int i = 0; i < MAX_HATS; i++)
 	{
 		ResetHatConfig(g_Hats[i]);
+		for (int c=0; c<NUM_PLAYER_CLASSES; c++) g_HatModelIndex[i][c] = 0;
 	}
 
 	char path[PLATFORM_MAX_PATH];

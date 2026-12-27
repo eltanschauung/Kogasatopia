@@ -55,14 +55,12 @@ void CustomHats_OnInventoryApplied(int client)
 		SchedulePostInventoryRefresh(client);
 		return;
 	}
-	bool shouldApply = g_bHatApplyPending[client] || ShouldRefreshHats(client);
+	// TF2 can still be retiring its old wearables inside the inventory
+	// event. Test the final entities in the bounded frame callback, never
+	// here on a transient state that can go stale before the next frame.
+	bool check = g_bHatApplyPending[client] || (HasEnabledHats() && HasClientEnabledHats(client));
 	g_bHatApplyPending[client] = false;
-	if (!shouldApply)
-	{
-		SchedulePostInventoryRefresh(client);
-		return;
-	}
-	RequestFrame(ApplyHatFrame, GetClientUserId(client));
+	if (check) WeaponsVisual_QueueHats(client);
 	SchedulePostInventoryRefresh(client);
 }
 
@@ -112,25 +110,13 @@ public Action Timer_PostInventoryRefresh(Handle timer, any client)
 		return Plugin_Stop;
 	}
 	g_iPostInventoryRetry[index] = 0;
-	if (CookieMatchesEquippedHats(index))
+	// The fallback already tests both missing and unexpected wearables.
+	// A second scan could ignore a newly disabled slot and leave it behind.
+	if (!CookieMatchesEquippedHats(index))
 	{
-		return Plugin_Stop;
-	}
-	if (ShouldRefreshHats(index))
-	{
-		RequestFrame(ApplyHatFrame, GetClientUserId(index));
+		WeaponsVisual_QueueHats(index);
 	}
 	return Plugin_Stop;
-}
-
-public void ApplyHatFrame(any userid)
-{
-	int client = GetClientOfUserId(userid);
-	if (!Client_IsInGame(client))
-	{
-		return;
-	}
-	UpdateHatForClient(client);
 }
 
 void ResetClientHatSelections(int client)
@@ -295,7 +281,8 @@ void CustomHats_UpdateProfiled(int client)
 			&& CanClientUseHatForClass(client, i, playerClass);
 		if (!enabled)
 		{
-			RemoveHatIndex(client, i);
+			if (g_iHatRef[client][i] != INVALID_ENT_REFERENCE || g_iHideHatRef[client][i] != INVALID_ENT_REFERENCE)
+				RemoveHatIndex(client, i);
 			continue;
 		}
 
@@ -318,48 +305,6 @@ bool CustomHats_HasValidEntRef(int entRef)
 {
 	int ent = EntRefToEntIndex(entRef);
 	return ent != INVALID_ENT_REFERENCE;
-}
-
-static bool ShouldRefreshHats(int client)
-{
-	if (!HasEnabledHats() || !HasClientEnabledHats(client))
-	{
-		return false;
-	}
-
-	TFClassType playerClass = TF2_GetPlayerClass(client);
-	int classIndex = view_as<int>(playerClass);
-	for (int i = 0; i < g_iHatCount; i++)
-	{
-		if (!IsHatEquippedForClient(client, i))
-		{
-			continue;
-		}
-
-		bool allowed = CanClientUseHatForClass(client, i, playerClass);
-		bool hatValid = CustomHats_HasValidEntRef(g_iHatRef[client][i]);
-		bool hideValid = CustomHats_HasValidEntRef(g_iHideHatRef[client][i]);
-		bool shouldHaveHide = allowed && (GetHideDefIndexForClass(i, classIndex) > 0);
-
-		if (allowed && !hatValid)
-		{
-			return true;
-		}
-		if (!allowed && hatValid)
-		{
-			return true;
-		}
-		if (shouldHaveHide && !hideValid)
-		{
-			return true;
-		}
-		if (!shouldHaveHide && hideValid)
-		{
-			return true;
-		}
-	}
-
-	return false;
 }
 
 static bool CookieMatchesEquippedHats(int client)

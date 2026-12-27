@@ -96,7 +96,7 @@ static void RefreshAllClientHats()
 	{
 		if (IsClientInGame(client))
 		{
-			RequestFrame(ApplyHatFrame, GetClientUserId(client));
+			WeaponsVisual_QueueHats(client);
 		}
 	}
 }
@@ -194,7 +194,7 @@ void CustomHats_OnClientCookiesCached(int client)
 
 	if (IsPlayerAlive(client))
 	{
-		RequestFrame(ApplyHatFrame, GetClientUserId(client));
+		WeaponsVisual_QueueHats(client);
 	}
 }
 

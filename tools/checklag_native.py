@@ -13,8 +13,11 @@ import time
 
 MARKER = "checklag-native-v1"
 MAX_BYTES = 384 * 1024 * 1024
-LINE = re.compile(r"\[checklag\.smx\] \[CheckLag\](?:\[(Frame|Host)\])? (v=3\|.*)$")
+LINE = re.compile(r"^(?:L \d{2}/\d{2}/\d{4} - \d{2}:\d{2}:\d{2}: )?\[checklag\.smx\] \[CheckLag\](?:\[(Frame|Host)\])? (v=[34]\|.*)$")
 FIELDS = {
+    "mode", "bots", "closing", "rate_frames", "rate_end_tick", "target", "low_windows",
+    "first_low", "last_low", "inventory_tick", "inventory_count", "inventory_near_frame",
+    "frame_age_ms", "slow_frames", "detailed", "sample_stride", "gap_clock",
     "v", "alert_tick", "rate", "expected", "frame_peak_ms", "frame_tick", "humans",
     "entities", "snapshot_kind", "rank", "previous_tick", "frame_ms", "budget_ms",
     "age_ms", "same_tick_scope", "scope_ms", "call_seq", "outside_largest_ms",
@@ -214,16 +217,55 @@ def sample_stacks(lines):
     if timestamp is not None:
         yield timestamp, tuple(stack)
 
+def timing_window(metadata):
+    """Return a bounded interval relative to the log observation, with its basis."""
+    alert = metadata["alert"]
+    observed = metadata["observed_monotonic_ns"] / 1e9
+    def interval(duration_ms, age_ms, basis):
+        age, duration = float(age_ms), float(duration_ms)
+        if not 0.0 <= age <= 20000 or not 0.0 < duration <= 60000:
+            raise ValueError("No bounded timing in captured metadata")
+        end = observed - age / 1000
+        return end - duration / 1000, end, basis
+    frame = next((f for f in metadata["frames"] if f.get("rank") == "1"), None)
+    # A five-second context peak may be unrelated to a later short drop.
+    # Prefer frame evidence only if it falls inside the affected window.
+    measured = all(k in alert for k in ("rate_frames", "rate_end_tick", "rate"))
+    def relevant(tick):
+        if not measured:
+            return True
+        return tick is not None and 0 <= int(alert["rate_end_tick"]) - int(tick) < int(alert["rate_frames"])
+    if frame and relevant(frame.get("frame_tick")):
+        return interval(frame["frame_ms"], frame["age_ms"], "reported frame")
+    if (float(alert.get("frame_peak_ms", 0)) > 0 and float(alert.get("frame_age_ms", -1)) >= 0
+            and relevant(alert.get("frame_tick"))):
+        return interval(alert["frame_peak_ms"], alert["frame_age_ms"], "compact frame")
+    if measured:
+        lag = int(alert["alert_tick"]) - int(alert["rate_end_tick"])
+        expected = float(alert.get("expected", 0))
+        rate = float(alert["rate"])
+        if lag >= 0 and expected > 0 and rate > 0 and int(alert["rate_frames"]) in (64, 66, 192):
+            return interval(1000 * int(alert["rate_frames"]) / rate, 1000 * lag / expected,
+                            "rolling interval estimated from ticks")
+    if alert.get("snapshot_kind") == "stall":
+        # Older compact stall rows had neither frame ages nor expected TPS.
+        # The adjacent estimate is sufficient only for approximate alignment.
+        frames = int(alert["alert_tick"]) - int(alert.get("frame_tick", "0"))
+        speed = float(alert.get("expected", alert.get("rate", "0")))
+        if 0 <= frames and int(alert.get("frame_tick", "0")) > 0 and speed > 0:
+            return interval(alert["frame_peak_ms"], 1000 * frames / speed,
+                            "stall frame estimated from ticks")
+        if float(alert.get("window_ms", "0")) > 0:
+            return interval(alert["window_ms"], 0, "scheduler sampling interval")
+    raise ValueError("No usable frame or rate timing in this capture. Inspect the metadata.")
+
+
 def report(args):
     capture = Path(args.capture)
     metadata = json.loads((capture / "metadata.json").read_text())
     if metadata.get("format") != MARKER:
         raise ValueError("Not a CheckLag native capture")
-    frame = next((f for f in metadata["frames"] if f.get("rank") == "1"), None)
-    if frame is None:
-        raise ValueError("No worst-frame timing; inspect capture metadata")
-    end = metadata["observed_monotonic_ns"] / 1e9 - float(frame["age_ms"]) / 1000
-    start = end - float(frame["frame_ms"]) / 1000
+    start, end, basis = timing_window(metadata)
     counts = Counter()
     saw_stack = False
     environment = os.environ.copy()
@@ -247,9 +289,9 @@ def report(args):
                 raise RuntimeError("perf decoding failed; raw diagnostics withheld")
     if not saw_stack:
         raise RuntimeError("No unwound stacks: use a perf decoder matching the target architecture")
-    print("Alert tick %s: frame %.3f ms; %d on-CPU samples in approximate frame window (+/-150 ms)." %
-          (metadata["alert"]["alert_tick"], float(frame["frame_ms"]), sum(counts.values())))
-    print("Statistical CPU evidence, not exact exclusive timing. Sleeping/blocked intervals have no CPU samples.")
+    print("Tick %s · %s · %.3f ms · %d on-CPU samples (+/-150 ms)" %
+          (metadata["alert"]["alert_tick"], basis, (end - start)*1000, sum(counts.values())))
+    print("Sampling shows statistical CPU activity. Sleeping or blocked intervals have no CPU samples.")
     for stack, count in counts.most_common(min(max(args.top, 1), 20)):
         print("\n%d samples:\n  %s" % (count, "\n  <- ".join(stack)))
 

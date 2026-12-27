@@ -33,6 +33,48 @@ class NativeCaptureTests(unittest.TestCase):
         self.assertEqual(parsed[1]["frame_ms"], "120.0")
         self.assertEqual(native.parse_line("[checklag.smx] [CheckLag][Host] v=3|alert_tick=100|probe_ms=0.1")[0], "Host")
 
+    def test_real_v4_with_prefix_and_v3_host(self):
+        prefix = "L 12/27/2026 - 22:49:30: [checklag.smx] [CheckLag]"
+        kind, fields = native.parse_line(prefix + " v=4|mode=3|alert_tick=7087|rate=65.974|expected=66.666|snapshot_kind=automatic|bots=30|rate_frames=66|rate_end_tick=7047|target=66.00|inventory_tick=7047|inventory_count=30|name=private")
+        self.assertEqual((kind, fields["inventory_count"], fields["rate_end_tick"]), ("Alert", "30", "7047"))
+        self.assertNotIn("name", fields)
+        self.assertEqual(native.parse_line(prefix + "[Frame] v=4|alert_tick=7087|rank=1|inventory_near_frame=30")[1]["inventory_near_frame"], "30")
+        self.assertEqual(native.parse_line(prefix + "[Host] v=3|alert_tick=7087|thread_cpu_ms=18")[0], "Host")
+        self.assertIsNone(native.parse_line("chat " + prefix + " v=4|alert_tick=100"))
+        self.assertIsNone(native.parse_line(prefix + " v=5|alert_tick=100"))
+
+    def test_v4_compact_peak_and_rolling_interval(self):
+        row = dict(alert_tick="240", rate_end_tick="180", rate="64.0", expected="60", rate_frames="64",
+                   frame_peak_ms="26", frame_tick="180", frame_age_ms="1000")
+        meta = dict(alert=row, observed_monotonic_ns=10_000_000_000, frames=[])
+        start, end, basis = native.timing_window(meta)
+        self.assertEqual(basis, "compact frame")
+        self.assertAlmostEqual(start, 8.974)
+        self.assertEqual(end, 9)
+        row["frame_tick"] = "50"
+        start, end, basis = native.timing_window(meta)
+        self.assertIn("estimated", basis)
+        self.assertEqual((start, end), (8, 9))
+        meta["frames"].append(dict(rank="1", frame_tick="180", frame_ms="40", age_ms="950"))
+        self.assertEqual(native.timing_window(meta)[2], "reported frame")
+        meta["frames"][0]["frame_tick"] = "280"
+        self.assertIn("estimated", native.timing_window(meta)[2])
+
+    def test_compact_v4_stall_and_pressure(self):
+        row = dict(alert_tick="5684", frame_tick="5666", rate="66.739",
+                   frame_peak_ms="48.82", window_ms="1004.91", snapshot_kind="stall")
+        meta = dict(alert=row, observed_monotonic_ns=10_000_000_000, frames=[])
+        start, end, basis = native.timing_window(meta)
+        self.assertAlmostEqual(end - start, 0.04882)
+        self.assertIn("estimated", basis)
+        row["frame_tick"] = "0"
+        self.assertIn("scheduler", native.timing_window(meta)[2])
+
+    def test_missing_or_stale_metadata_is_not_fabricated(self):
+        for row in ({"alert_tick":"126"}, dict(alert_tick="3100", rate_end_tick="100", expected="66", rate="60", rate_frames="66")):
+            with self.assertRaises(ValueError):
+                native.timing_window(dict(alert=row, frames=[], observed_monotonic_ns=1000))
+
     def test_malformed_tick_rejected(self):
         self.assertIsNone(native.parse_line("[checklag.smx] [CheckLag] v=3|alert_tick=../other"))
 

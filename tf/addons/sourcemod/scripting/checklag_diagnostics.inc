@@ -8,6 +8,9 @@
 #define CHECKLAG_FRAME_LIMIT 64
 #define CHECKLAG_SNAPSHOT_FRAME_LIMIT 2
 #define CHECKLAG_SLOW_FRAME_MS 30.0
+// Include the shorter frames that explain a bad one-second rate without
+// treating each one as a standalone stall.
+#define CHECKLAG_EVIDENCE_FRAME_MS 20.0
 #define CHECKLAG_PROFILE_STRIDE 16
 #define CHECKLAG_SCOPE_TICK_BUDGET 32
 #define CHECKLAG_DETAIL_INTERVAL 15.0
@@ -44,6 +47,168 @@ int g_LagFrameTick[CHECKLAG_FRAME_LIMIT], g_LagFrameCount, g_LagFrameCursor;
 int g_LagFrameStartTick[CHECKLAG_FRAME_LIMIT], g_LagFrameHost[CHECKLAG_FRAME_LIMIT];
 int g_LastFrameTick;
 Profiler g_LagFrameClock;
+#include "checklag_rate.inc"
+CheckLagRateWindow g_LagRate;
+bool g_LagRateActive;
+int g_LagRateUntilSample, g_LagRatePreviousTick;
+float g_LagRateThreshold, g_LagWindowLimit;
+int g_LagInventoryTick, g_LagInventoryCount;
+int g_LagBatchPeak, g_LagBatchTick;
+int g_LagObservedCount, g_LagObservedTick, g_LagObservedEnd;
+int g_LagFrameInventories[CHECKLAG_FRAME_LIMIT];
+bool g_LagWatchingInventory;
+
+// Team changes and TF2's own full-roster inventory pass can happen in
+// the same tick, even when gameplay and its admin alerts are suspended.
+static bool s_RoundFramePending;
+static int s_RoundGeneration, s_RoundTick, s_RoundInventory;
+static float s_RoundBefore, s_RoundInterval;
+
+void CheckLag_CancelRoundSample()
+{
+    s_RoundGeneration++;
+    s_RoundFramePending = false;
+}
+
+void CheckLag_BeginRoundSample(float previousFrame, int tick, int alreadyApplied)
+{
+    if (g_CheckLagMode < 2) return;
+    s_RoundTick = tick;
+    s_RoundInventory = alreadyApplied;
+    s_RoundBefore = previousFrame;
+    s_RoundInterval = 0.0;
+    s_RoundFramePending = true;
+    CreateTimer(0.20, CheckLag_SaveRoundSample, s_RoundGeneration, TIMER_FLAG_NO_MAPCHANGE);
+}
+
+static void CheckLag_ObserveRoundBoundary(float now)
+{
+    int elapsed = GetGameTickCount() - s_RoundTick;
+    if (!elapsed) return;
+    s_RoundFramePending = false;
+    if (elapsed == 1 && s_RoundBefore > 0.0 && now > s_RoundBefore && now - s_RoundBefore < 60.0)
+        s_RoundInterval = (now - s_RoundBefore) * 1000.0;
+}
+
+Action CheckLag_SaveRoundSample(Handle timer, int generation)
+{
+    if (generation != s_RoundGeneration || g_CheckLagMode < 2) return Plugin_Stop;
+    s_RoundFramePending = false;
+    if (s_RoundInventory < 10 && s_RoundInterval < 25.0) return Plugin_Stop;
+    // A transition interval is context. It is neither a rolling TPS
+    // measurement nor a reason to page administrators in pre-round.
+    char text[240];
+    FormatEx(text, sizeof(text),
+        "v=4|mode=%d|snapshot_kind=round_start|round_tick=%d|frame_tick=%d|frame_ms=%.3f|inventory_count=%d|gap_clock=engine_time",
+        g_CheckLagMode, s_RoundTick, s_RoundTick + 1, s_RoundInterval, s_RoundInventory);
+    PluginStats_Record("lag_round_start", text);
+    LogMessage("[CheckLag][RoundStart] %s", text);
+    return Plugin_Stop;
+}
+
+public void CheckLag_InventoryEvent(Event event, const char[] name, bool dontBroadcast)
+{
+    // No payload, no identity lookup, no per-player output.
+    int tick = GetGameTickCount();
+    if (tick != g_LagInventoryTick)
+    {
+        g_LagInventoryTick = tick;
+        g_LagInventoryCount = 0;
+    }
+    g_LagInventoryCount++;
+    if (s_RoundFramePending && tick == s_RoundTick) s_RoundInventory++;
+    if (!g_LagRateActive) return;
+    if (g_LagInventoryCount >= g_LagBatchPeak || tick - g_LagBatchTick > 66)
+    {
+        g_LagBatchPeak = g_LagInventoryCount;
+        g_LagBatchTick = tick;
+    }
+}
+
+float CheckLag_EffectiveTarget()
+{
+    float target = g_CheckLagTarget.FloatValue;
+    float interval = GetTickInterval();
+    if (interval > 0.0 && target * interval > 0.995) target = 0.995 / interval;
+    return target;
+}
+
+void CheckLag_RateStop()
+{
+    g_LagRateActive = false;
+    g_LagObservedEnd = g_LagObservedCount = g_LagObservedTick = 0;
+    g_LagInventoryTick = g_LagInventoryCount = g_LagBatchTick = g_LagBatchPeak = 0;
+    g_LagRate.Clear();
+    delete g_LagFrameClock;
+}
+
+public void CheckLag_TargetChanged(ConVar convar, const char[] oldValue, const char[] newValue)
+{
+    CheckLag_RateStop();
+}
+
+void CheckLag_RateStart()
+{
+    g_LagRateThreshold = CheckLag_EffectiveTarget();
+    g_LagWindowLimit = 66.0 / g_LagRateThreshold;
+    g_LagFrameClock = new Profiler();
+    g_LagRateUntilSample = 1;
+    g_LagRateActive = true;
+}
+
+// One reusable clock per active period. The first frame establishes
+// a boundary, then the high resolution clock is read every 16 frames.
+void CheckLag_RatePulse()
+{
+    int tick = GetGameTickCount();
+    // Hibernating servers can receive callbacks with no simulated ticks.
+    // A pause or discontinuity cannot be joined to the next live window.
+    if (g_LagRate.primed && tick - g_LagRatePreviousTick == CHECKLAG_RATE_STRIDE)
+    {
+        g_LagFrameClock.Stop();
+        float seconds = g_LagFrameClock.Time;
+        g_LagFrameClock.Start();
+        g_LagRate.Add(seconds, tick, g_LagRateThreshold);
+    }
+    else
+    {
+        g_LagRate.Clear();
+        g_LagFrameClock.Start();
+        g_LagRate.primed = true;
+    }
+    g_LagRatePreviousTick = tick;
+    g_LagRateUntilSample = CHECKLAG_RATE_STRIDE;
+}
+
+void CheckLag_AnnotateRate(char[] text, int size, bool manual)
+{
+    if (manual || !g_LagRate.pendingFrames) return;
+    char suffix[80];
+    FormatEx(suffix, sizeof(suffix), "|rate_frames=%d|rate_end_tick=%d|target=%.2f",
+        g_LagRate.pendingFrames, g_LagRate.pendingTick, g_LagRateThreshold);
+    if (strlen(text) + strlen(suffix) < size) StrCat(text, size, suffix);
+    if (g_LagRate.lowCount > 1)
+    {
+        FormatEx(suffix, sizeof(suffix), "|low_windows=%d|first_low=%d|last_low=%d",
+            g_LagRate.lowCount, g_LagRate.firstLow, g_LagRate.lastLow);
+        if (strlen(text) + strlen(suffix) < size) StrCat(text, size, suffix);
+    }
+    int count = g_LagObservedCount;
+    int tick = g_LagObservedTick;
+    // If there was no batch in the worst window, mark another measured
+    // low window only when a batch does lie inside the coalesced range.
+    if (!count && g_LagRate.lowCount > 1 && g_LagBatchTick >= g_LagRate.firstLow
+        && g_LagBatchTick <= g_LagRate.lastLow)
+    {
+        count = g_LagBatchPeak;
+        tick = g_LagBatchTick;
+    }
+    if (count)
+    {
+        FormatEx(suffix, sizeof(suffix), "|inventory_tick=%d|inventory_count=%d", tick, count);
+        if (strlen(text) + strlen(suffix) < size) StrCat(text, size, suffix);
+    }
+}
 float g_LagLastFrameAt;
 float g_LagLastMonitorAt, g_LagNextStallAlertAt;
 char g_LastLagScopeLines[CHECKLAG_SNAPSHOT_SCOPE_LIMIT][384];
@@ -54,13 +219,14 @@ char g_LastLagFrameDetail[384];
 
 void CheckLag_ResetFrames()
 {
+    CheckLag_CancelRoundSample();
     g_LagLastMonitorAt = 0.0;
     g_LagNextStallAlertAt = 0.0;
     g_LagFrameCount = 0;
     g_LagFrameCursor = 0;
     g_LastFrameTick = GetGameTickCount();
     g_LagLastFrameAt = 0.0;
-    delete g_LagFrameClock;
+    CheckLag_RateStop();
     delete g_LagHostClock;
     delete g_LagHostIntervalClock;
     g_LagHostReady = false;
@@ -165,13 +331,29 @@ void CheckLag_RecordScopeFields(const char[] filename, char scope[72], float dur
 public void OnGameFrame()
 {
     if (g_CheckLagMode < 2) return;
-    // Deliberately no Profiler, strings, file reads, native producer dispatch,
-    // self-profiler or telemetry on this hot path. Engine-time precision is
-    // coarse; these are useful stall estimates, not microsecond measurements.
+    // The gap ring is coarse on long-running servers. Rate windows below
+    // use an independent high-resolution sample every sixteen intervals.
     float now = GetEngineTime();
+    if (s_RoundFramePending) CheckLag_ObserveRoundBoundary(now);
+    if (g_LagRateActive)
+    {
+        if (--g_LagRateUntilSample == 0) CheckLag_RatePulse();
+        int tick = g_LagRatePreviousTick + CHECKLAG_RATE_STRIDE - g_LagRateUntilSample;
+        g_LagRate.SampleFrame(now, tick, g_LagWindowLimit);
+        // A later inventory event must not replace the evidence for a
+        // pending drop before the one-second monitor or cooldown fires.
+        if (g_LagRate.pendingTick != g_LagObservedEnd)
+        {
+            g_LagObservedEnd = g_LagRate.pendingTick;
+            int age = g_LagObservedEnd - g_LagBatchTick;
+            g_LagObservedCount = (age >= 0 && age < g_LagRate.pendingFrames) ? g_LagBatchPeak : 0;
+            g_LagObservedTick = g_LagBatchTick;
+        }
+    }
     float gap = g_LagLastFrameAt > 0.0 ? now - g_LagLastFrameAt : 0.0;
     g_LagLastFrameAt = now;
-    bool slow = gap >= (CHECKLAG_SLOW_FRAME_MS / 1000.0) && now >= g_RoundQuietUntil && gap <= 60.0;
+    float minimum = g_LagRateActive ? CHECKLAG_EVIDENCE_FRAME_MS : CHECKLAG_SLOW_FRAME_MS;
+    bool slow = gap >= (minimum / 1000.0) && now >= g_RoundQuietUntil && gap <= 60.0;
     // Only sampled mode correlates work between consecutive frame boundaries.
     if (g_CheckLagMode == 3)
     {
@@ -192,6 +374,9 @@ public void OnGameFrame()
     g_LagFrameGap[row] = gap;
     g_LagFrameAt[row] = now;
     g_LagFrameTick[row] = g_LastFrameTick;
+    // Keep inventory evidence near its own tick even after the rate recovers.
+    int delta = g_LastFrameTick - g_LagInventoryTick;
+    g_LagFrameInventories[row] = (delta == 0 || delta == 1) ? g_LagInventoryCount : 0;
     g_LagFrameCursor = (row + 1) % CHECKLAG_FRAME_LIMIT;
     if (g_LagFrameCount < CHECKLAG_FRAME_LIMIT) g_LagFrameCount++;
 }
@@ -215,6 +400,7 @@ void CheckLag_CheckStall(float now, float since, float rate, int hostSequence)
     {
         if (--row < 0) row = CHECKLAG_FRAME_LIMIT - 1;
         if (g_LagFrameAt[row] <= since) break;
+        if (g_LagFrameGap[row] < CHECKLAG_SLOW_FRAME_MS / 1000.0) continue;
         slow++;
         if (g_LagFrameGap[row] > peak)
         {
@@ -310,6 +496,9 @@ void CheckLag_LogFrames(int alertTick)
             alertTick, rank + 1, g_LagFrameTick[best], g_LagFrameStartTick[best],
             duration, GetTickInterval() * 1000.0, (now - g_LagFrameAt[best]) * 1000.0,
             scope, measured, sequence, outside, g_LagFrameHost[best]);
+        char inventory[40];
+        FormatEx(inventory, sizeof(inventory), "|inventory_near_frame=%d", g_LagFrameInventories[best]);
+        if (strlen(message) + strlen(inventory) < sizeof(message)) StrCat(message, sizeof(message), inventory);
         PluginStats_Record("lag_frame", message);
         LogMessage("[CheckLag][Frame] %s", message);
         if (rank == 0)
@@ -337,18 +526,20 @@ int CheckLag_RecentMeasuredScope()
     return best;
 }
 
-void CheckLag_LogBasicSnapshot(int tick, float current, float maximum, bool manual)
+void CheckLag_LogBasicSnapshot(int tick, float current, float maximum, bool manual, bool closing = false)
 {
     int row = CheckLag_RecentFrameRow();
     int frameTick = row < 0 ? 0 : g_LagFrameTick[row];
     float peak = row < 0 ? 0.0 : g_LagFrameGap[row] * 1000.0;
     g_LastLagAlertAt = GetEngineTime();
     float age = row < 0 ? -1.0 : (g_LastLagAlertAt - g_LagFrameAt[row]) * 1000.0;
-    char message[384];
+    char message[512];
     FormatEx(message, sizeof(message),
         "v=4|mode=%d|alert_tick=%d|rate=%.3f|expected=%.3f|frame_peak_ms=%.2f|frame_tick=%d|window_s=5|detailed=0|scope_sampling=%s|gap_clock=engine_time|snapshot_kind=%s|frame_age_ms=%.1f",
         g_CheckLagMode, tick, current, maximum, peak, frameTick, g_CheckLagMode == 3 ? "sampled" : "off", manual ? "manual" : "automatic", age);
-    PluginStats_Record(manual ? "lag_manual_snapshot" : "tickrate_drop", message);
+    if (closing) StrCat(message, sizeof(message), "|closing=1");
+    CheckLag_AnnotateRate(message, sizeof(message), manual);
+    PluginStats_Record(manual ? "lag_manual_snapshot" : "tickrate_drop", message, manual ? 0.0 : current);
     LogMessage("[CheckLag] %s", message);
     g_LastLagAlertTick = tick;
     g_LastLagAlertRate = current;
@@ -372,12 +563,17 @@ void CheckLag_LogSnapshot(int alertTick, float current, float maximum, int measu
     }
     g_LagNextDetailedAt = GetEngineTime() + CHECKLAG_DETAIL_INTERVAL;
     float now = GetEngineTime(), loss, choke;
-    int frameTick, humans;
+    int frameTick, humans, bots;
     float framePeak = CheckLag_RecentFramePeak(frameTick);
     int entities = GetEntityCount();
     for (int client = 1; client <= MaxClients; client++)
     {
-        if (!IsClientInGame(client) || IsFakeClient(client)) continue;
+        if (!IsClientInGame(client)) continue;
+        if (IsFakeClient(client))
+        {
+            if (!IsClientReplay(client) && !IsClientSourceTV(client)) bots++;
+            continue;
+        }
         humans++;
         float l = GetClientAvgLoss(client, NetFlow_Outgoing), h = GetClientAvgChoke(client, NetFlow_Outgoing);
         if (l > loss) loss = l;
@@ -385,7 +581,7 @@ void CheckLag_LogSnapshot(int alertTick, float current, float maximum, int measu
     }
     // Keep the compact headline under the statistics provider's 512-byte cap.
     // Full scope names/context remain in the separately bounded detail rows.
-    char message[512], scope[96] = "none";
+    char message[512], scope[64] = "none";
     float peak;
     int calls;
     if (measured >= 0)
@@ -395,11 +591,12 @@ void CheckLag_LogSnapshot(int alertTick, float current, float maximum, int measu
         calls = g_LagScopeCalls[measured];
     }
     FormatEx(message, sizeof(message),
-        "v=4|mode=3|alert_tick=%d|rate=%.3f|expected=%.3f|snapshot_kind=%s|sample_stride=16|detailed=1|frame_peak_ms=%.2f|frame_tick=%d|humans=%d|entities=%d|loss_pct=%.2f|choke_pct=%.2f|measured=%s|peak_ms=%.3f|calls=%d|dropped_scopes=%d|overwritten_calls=%d|measured_role=sampled_context",
+        "v=4|mode=3|alert_tick=%d|rate=%.3f|expected=%.3f|snapshot_kind=%s|sample_stride=16|detailed=1|frame_peak_ms=%.2f|frame_tick=%d|humans=%d|bots=%d|entities=%d|loss_pct=%.2f|choke_pct=%.2f|measured=%s|peak_ms=%.3f|calls=%d|dropped_scopes=%d|overwritten_calls=%d|measured_role=sampled_context",
         alertTick, current, maximum, manual ? "manual" : "automatic", framePeak, frameTick,
-        humans, entities, loss * 100.0, choke * 100.0,
+        humans, bots, entities, loss * 100.0, choke * 100.0,
         scope, peak, calls, g_LagScopeDropped, g_LagSlowOverwritten);
-    PluginStats_Record(manual ? "lag_manual_snapshot" : "tickrate_drop", message);
+    CheckLag_AnnotateRate(message, sizeof(message), manual);
+    PluginStats_Record(manual ? "lag_manual_snapshot" : "tickrate_drop", message, manual ? 0.0 : current);
     LogMessage("[CheckLag] %s", message);
     g_LastLagAlertTick = alertTick;
     g_LastLagAlertAt = now;
@@ -487,6 +684,8 @@ public Action Command_LagDetails(int client, int args)
         ReplyToCommand(client, "[CheckLag] Use sm_checklag_mode 2 for cheap frame evidence or 3 for sampled callback detail.");
         return Plugin_Handled;
     }
+    ReplyToCommand(client,"[CheckLag] Rolling 64/192 frames %.3f/%.3f TPS, target %.2f, pending %.3f at tick %d (zero means unavailable).",
+        g_LagRate.shortTPS, g_LagRate.longTPS, CheckLag_EffectiveTarget(), g_LagRate.pendingRate, g_LagRate.pendingTick);
     if (g_LastLagSnapshotReady)
     {
         if (g_LastLagWasStall)

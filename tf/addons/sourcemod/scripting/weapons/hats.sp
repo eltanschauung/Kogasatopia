@@ -70,6 +70,7 @@ enum struct HatConfig
 
 HatConfig g_Hats[MAX_HATS];
 int g_iHatEquippedClass[MAXPLAYERS + 1][MAX_HATS];
+int g_HatModelIndex[MAX_HATS][NUM_PLAYER_CLASSES];
 int g_iHatCount = 0;
 int g_iDefaultHatIndex = -1;
 int g_iHatSlotCount[MAX_HATS];

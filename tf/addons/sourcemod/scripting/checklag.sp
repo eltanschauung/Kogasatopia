@@ -2,6 +2,7 @@
 #pragma newdecls required
 
 #include <sourcemod>
+#include <sdktools>
 
 #include <multicolors>
 #include <plugin_statistics>
@@ -14,7 +15,7 @@
 #define CHECKLAG_MONITOR_INTERVAL 1.0
 #define CHECKLAG_ADMIN_ALERT_INTERVAL 4.0
 
-ConVar g_CheckLagModeConVar;
+ConVar g_CheckLagModeConVar, g_CheckLagTarget;
 int g_CheckLagMode = 1;
 Handle g_AdminMonitorTimer = null;
 float g_NextAdminAlertAt = 0.0;
@@ -28,7 +29,7 @@ public Plugin myinfo =
     name = "CheckLag",
     author = "Hombre",
     description = "Reports the server's current and expected tickrate.",
-    version = "1.7.0",
+    version = "1.8.3",
     url = "https://kogasa.tf"
 };
 
@@ -45,6 +46,10 @@ public APLRes AskPluginLoad2(Handle self, bool late, char[] error, int errMax)
 public void OnPluginStart()
 {
     g_LagScopeIndexes=new StringMap();
+    g_CheckLagTarget = CreateConVar("sm_checklag_min_tps", "66",
+        "Modes 2/3 detect rolling TPS below this threshold (capped just below the engine target).",
+        _, true, 1.0, true, 1000.0);
+    g_CheckLagTarget.AddChangeHook(CheckLag_TargetChanged);
     g_CheckLagModeConVar = CreateConVar("sm_checklag_mode", "1",
         "CheckLag: 0=off, 1=alerts, 2=cheap frame evidence, 3=sampled bounded profiling.", _, true, 0.0, true, 3.0);
     // Reloads retain an existing ConVar object and its old upper bound.
@@ -66,9 +71,34 @@ public void OnPluginStart()
     CheckLag_ApplyMode();
 }
 
+// A round may finish during the four-second chat cooldown. Commit the
+// pending observation once, without another chat message or detail scan.
+void CheckLag_FinishActiveWindow()
+{
+    if (!g_LagRateActive) return;
+    if (g_CheckLagMode >= 2 && g_LagRate.pendingFrames > 0)
+    {
+        CheckLag_LogBasicSnapshot(GetGameTickCount(), g_LagRate.pendingRate,
+            PluginStats_GetExpectedTickrate(), false, true);
+    }
+    CheckLag_RateStop();
+}
+
+public void OnMapEnd()
+{
+    CheckLag_CancelRoundSample();
+    CheckLag_FinishActiveWindow();
+}
+
 public void Event_RoundQuietPeriod(Event event, const char[] name, bool dontBroadcast)
 {
+    int tick = GetGameTickCount();
+    float previous = g_LagLastFrameAt;
+    int applied = tick == g_LagInventoryTick ? g_LagInventoryCount : 0;
+    CheckLag_FinishActiveWindow();
     CheckLag_ResetFrames();
+    if (StrEqual(name, "teamplay_round_start"))
+        CheckLag_BeginRoundSample(previous, tick, applied);
     g_RoundQuietUntil = GetEngineTime() + 5.0;
     g_NextAdminAlertAt = g_RoundQuietUntil;
 }
@@ -86,8 +116,11 @@ bool CheckLag_IsRoundRunning()
     Handle provider = FindPluginByFile("whalescramble.smx");
     if (provider != INVALID_HANDLE && GetPluginStatus(provider) != Plugin_Running)
         return false;
-    return GetFeatureStatus(FeatureType_Native, "DGM_IsRoundRunning") == FeatureStatus_Available
-        && DGM_IsRoundRunning();
+    if (GetFeatureStatus(FeatureType_Native, "DGM_IsRoundRunning") == FeatureStatus_Available)
+        return DGM_IsRoundRunning();
+    // The round provider is optional. Use TF2's round rules on a standalone
+    // server instead of silently disabling the monitor for the whole map.
+    return GetClientCount(true) > 0 && GameRules_GetRoundState() == RoundState_RoundRunning;
 }
 
 public void OnPluginEnd()
@@ -160,7 +193,7 @@ void FormatTickrateMessage(char[] message, int maxlen)
     float current = PluginStats_GetObservedTickrate();
     float maximum = PluginStats_GetExpectedTickrate();
     char color[16];
-    strcopy(color, sizeof(color), current >= CHECKLAG_HEALTHY_TICKRATE ? "{green}" : "{salmon}");
+    strcopy(color, sizeof(color), current >= (g_CheckLagMode >= 2 ? CheckLag_EffectiveTarget() : CHECKLAG_HEALTHY_TICKRATE) ? "{green}" : "{salmon}");
     Format(message, maxlen, "{gold}[CheckLag]{default} Server tickrate: %s%.1f/%.1f", color, current, maximum);
 }
 
@@ -187,16 +220,27 @@ Action CheckLag_MonitorTickrate()
     float now = GetEngineTime();
     float since = g_LagLastMonitorAt;
     g_LagLastMonitorAt = now;
-    if (now < g_RoundQuietUntil || !CheckLag_IsRoundRunning())
+    if (!CheckLag_IsRoundRunning())
     {
+        CheckLag_FinishActiveWindow();
         return Plugin_Continue;
     }
+    // Observe live gameplay during the round-start quiet period, but keep
+    // notifications quiet. An inactive round never contributes old evidence.
+    if (g_CheckLagMode >= 2 && !g_LagRateActive) CheckLag_RateStart();
+    if (now < g_RoundQuietUntil) return Plugin_Continue;
 
     // Kernel reads are never on the frame/scope hot paths, even after a stall.
     int hostSequence = g_CheckLagMode == 3 ? CheckLag_HostPoll(now, false) : 0;
     float current = PluginStats_GetObservedTickrate();
+    // The frame observer retains the worst block until it is actually
+    // reported. A short dip can finish entirely inside the message cooldown.
     if (now < g_NextAdminAlertAt) return Plugin_Continue;
-    if (current >= CHECKLAG_HEALTHY_TICKRATE)
+    bool rolling = g_CheckLagMode >= 2 && g_LagRate.pendingFrames > 0;
+    if (rolling) current = g_LagRate.pendingRate;
+    float fallback = CHECKLAG_HEALTHY_TICKRATE;
+    if (g_CheckLagMode >= 2 && g_LagRateThreshold < fallback) fallback = g_LagRateThreshold;
+    if (!rolling && current >= fallback)
     {
         if (g_CheckLagMode >= 2 && now >= g_LagNextStallAlertAt)
             CheckLag_CheckStall(now, since, current, hostSequence);
@@ -205,12 +249,14 @@ Action CheckLag_MonitorTickrate()
 
     float maximum = PluginStats_GetExpectedTickrate();
     int serverTick = GetGameTickCount();
+    int observedTick = rolling ? g_LagRate.pendingTick : serverTick;
     g_NextAdminAlertAt = now + CHECKLAG_ADMIN_ALERT_INTERVAL;
     int emission = CheckLag_SelfBegin(Self_Snapshot);
     if (g_CheckLagMode >= 2)
         CheckLag_LogSnapshot(serverTick, current, maximum, CheckLag_RecentMeasuredScope());
     else
         CheckLag_LogTickrateAlert(serverTick, current, maximum);
+    if (rolling) g_LagRate.Consume();
     CheckLag_SelfReport(serverTick, serverTick - 1);
 
     int call = g_CheckLagMode == 3 ? CheckLag_FrameMeasuredCall(CheckLag_RecentFrameRow()) : -1;
@@ -224,7 +270,7 @@ Action CheckLag_MonitorTickrate()
 
         CPrintToChat(client,
             "{gold}[CheckLag] {green}(Admins){default} Lag detected at Tick #%d: {salmon}%.1f/%.1f",
-            serverTick,
+            observedTick,
             current,
             maximum);
         if (g_CheckLagMode == 3)

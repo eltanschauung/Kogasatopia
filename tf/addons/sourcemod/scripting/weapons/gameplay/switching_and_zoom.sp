@@ -150,14 +150,35 @@ static void BlastJumpJarate_OnDeploy(int client, int weapon)
 	g_flBlastJumpJaratePendingUntil[client] = GetGameTime() + 0.15;
 }
 
+int g_IgnoredBotSwitch[MAXPLAYERS + 1];
+
 public Action OnWeaponSwitch(int client, int weapon)
 {
+	g_IgnoredBotSwitch[client] = 0;
 	if (!WeaponsGameplay_IsEnabled())
 	{
 		return Plugin_Continue;
 	}
 
 	int previousWeapon = GetEntPropEnt(client, Prop_Send, "m_hActiveWeapon");
+	// The bot reselects its current weapon during threat evaluation. TF2
+	// interprets our intentionally hidden viewmodel as a fresh deploy and
+	// keeps pushing the attack time into the future. Never block a switch
+	// to a different item or a stock, missing, or holstered weapon.
+	if (previousWeapon == weapon && weapon > MaxClients && IsFakeClient(client)
+		&& !g_bIgnoreWeaponSwitch[client] && IsPlayerAlive(client)
+		&& g_iAppliedWeaponRef[client] == EntIndexToEntRef(weapon)
+		&& HasValidEntRef(g_iLastArmModelRef[client])
+		&& GetEntProp(weapon, Prop_Send, "m_iState") == 2)
+	{
+		int view = GetEntPropEnt(client, Prop_Send, "m_hViewModel");
+		if (view > MaxClients && IsValidEntity(view)
+			&& (GetEntProp(view, Prop_Send, "m_fEffects") & EF_NODRAW))
+		{
+			g_IgnoredBotSwitch[client] = g_iAppliedWeaponRef[client];
+			return Plugin_Handled;
+		}
+	}
 	if (weapon != previousWeapon)
 	{
 		BlastJumpJarate_ClearPending(client);
@@ -215,6 +236,9 @@ public Action OnPlayerRunCmd(
 	int &randomSeed,
 	int mouse[2])
 {
+	// The idle command path has no work and consumes no profiling slot.
+	if (!(buttons & IN_ATTACK2) && tf2_players[client].huntingRevolverWeaponRef == INVALID_ENT_REFERENCE)
+		return Plugin_Continue;
 	int profile=KogasaPerfBegin();
 	Action result=WeaponsProfiled_OnPlayerRunCmd(client, buttons, impulse, weapon, subtype, commandNumber, tickCount, randomSeed);
 	KogasaPerfEnd(profile,"OnPlayerRunCmd");
@@ -234,10 +258,6 @@ Action WeaponsProfiled_OnPlayerRunCmd(
 	// OnWeaponSwitch tracks normal equips. For a missed deploy, the first
 	// secondary attack still resolves the actual active weapon below.
 	bool attack2 = (buttons & IN_ATTACK2) != 0;
-	if (!attack2 && tf2_players[client].huntingRevolverWeaponRef == INVALID_ENT_REFERENCE)
-	{
-		return Plugin_Continue;
-	}
 
 	if (!WeaponsGameplay_IsEnabled() || !Weapons_IsClientInGame(client) || !IsPlayerAlive(client))
 	{

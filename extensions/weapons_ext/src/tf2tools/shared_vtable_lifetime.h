@@ -10,7 +10,7 @@
 #include <dlfcn.h>
 #endif
 
-inline bool IsServerImageVtable(void **weaponVtable, void **serverVtable)
+inline bool IsServerImageAddress(const void *weaponVtable, const void *serverVtable)
 {
     if (!weaponVtable || !serverVtable)
         return false;
@@ -27,5 +27,7 @@ inline bool IsServerImageVtable(void **weaponVtable, void **serverVtable)
         && weaponInfo.dli_fbase == serverInfo.dli_fbase;
 #endif
 }
+
+inline bool IsServerImageVtable(void **a, void **b) { return IsServerImageAddress(a, b); }
 
 #endif

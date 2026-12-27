@@ -71,10 +71,16 @@ sudo systemd-run --unit=checklag-native \
 Stop with `sudo systemctl stop checklag-native.service`. Only the recorder's
 perf child receives its shutdown signal; TF2 is never signalled.
 
-The recorder observes automatic v3 CheckLag log events. New CheckLag emits
-`snapshot_kind=manual|automatic`; manual snapshots are ignored. Older v3
-alerts without that key remain compatible. Existing database events are not
-changed or backfilled.
+The recorder accepts SourceMod v3 and v4 CheckLag alerts, including v4
+frame rows with v3 host context. Manual snapshots are ignored. The recorder
+keeps the rolling rate, inventory counts and tick numbers. Its report uses a
+ranked frame or compact peak when that frame is relevant. If neither exists,
+it estimates the rolling interval from the reported rate and the elapsed
+ticks at the expected rate. Catch-up frames and polling delay can shift that
+estimate. For older compact stalls, the recorder estimates age from tick
+distance and the nearby rate. CPU-pressure alerts with no frame peak use
+the scheduler measurement window. Log arrival can shift either
+estimate. A capture without usable timing remains available as metadata.
 
 ## Symbol-only reports and limits
 

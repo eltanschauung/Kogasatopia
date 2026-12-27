@@ -32,6 +32,9 @@
 #include "criticals.h"
 #include "util.h"
 #include "shared_vtable_lifetime.h"
+#include "weapon_table_cache.h"
+
+static weapons_tables::Cache s_classification;
 
 CritManager g_CritManager;
 
@@ -127,6 +130,7 @@ void CritManager::Disable()
 		SH_REMOVE_HOOK_ID(hooks.noCrits);
 	}
 	m_sharedHooks.clear();
+	s_classification.reset();
 }
 
 void CritManager::OnEntityCreated(CBaseEntity *pEntity, const char *classname)
@@ -146,10 +150,18 @@ void CritManager::HookEntityIfWeapon(CBaseEntity *pEntity)
 	{
 		return;
 	}
-	if (!UTIL_ContainsDataTable(pServerClass->m_pTable, TF_WEAPON_DATATABLE))
+	auto *table = pServerClass->m_pTable;
+	if (!table) return;
+	const auto *seen = s_classification.lookup(table);
+	const bool isWeapon = seen ? seen->weapon : UTIL_ContainsDataTable(table, TF_WEAPON_DATATABLE);
+	if (!seen && gamedll)
 	{
-		return;
+		// Only game-image tables have the required lifetime. Entity hooks
+		// still distinguish private vtables even for an ordinary TF2 weapon.
+		s_classification.publish(table, isWeapon,
+			IsServerImageAddress(table, *reinterpret_cast<void ***>(gamedll)));
 	}
+	if (!isWeapon) return;
 	void **vtable = *reinterpret_cast<void ***>(pEntity);
 	for (const SharedHooks &hooks : m_sharedHooks)
 	{
@@ -221,11 +233,18 @@ bool CritManager::Hook_CalcIsAttackCriticalHelpers(bool noCrits)
 		RETURN_META_VALUE(MRES_IGNORED, false);
 	}
 
-	sm_sendprop_info_t info;
-	if (!gamehelpers->FindSendPropInfo(pServerClass->GetName(), "m_hOwnerEntity", &info))
+	auto *meta = s_classification.lookup(pServerClass->m_pTable);
+	int ownerOffset = meta ? meta->ownerOffset : -1;
+	if (ownerOffset < 0)
 	{
-		g_pSM->LogError(myself, "Could not find m_hOwnerEntity on %s", pServerClass->GetName());
-		RETURN_META_VALUE(MRES_IGNORED, false);
+		sm_sendprop_info_t info;
+		if (!gamehelpers->FindSendPropInfo(pServerClass->GetName(), "m_hOwnerEntity", &info))
+		{
+			g_pSM->LogError(myself, "Could not find m_hOwnerEntity on %s", pServerClass->GetName());
+			RETURN_META_VALUE(MRES_IGNORED, false);
+		}
+		ownerOffset = info.actual_offset;
+		if (meta) meta->ownerOffset = ownerOffset;
 	}
 
 	int returnValue;
@@ -240,7 +259,7 @@ bool CritManager::Hook_CalcIsAttackCriticalHelpers(bool noCrits)
 
 	int origReturnValue = returnValue;
 	int ownerIndex = -1;
-	CBaseHandle &hndl = *(CBaseHandle *) ((intptr_t)pWeapon + info.actual_offset);
+	CBaseHandle &hndl = *(CBaseHandle *) ((intptr_t)pWeapon + ownerOffset);
 	CBaseEntity *pHandleEntity = gamehelpers->ReferenceToEntity(hndl.GetEntryIndex());
 
 	if (pHandleEntity != NULL && hndl == reinterpret_cast<IHandleEntity *>(pHandleEntity)->GetRefEHandle())

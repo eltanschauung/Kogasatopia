@@ -29,7 +29,8 @@
 #define ATTR_CLASS_KILLSTREAK_IDLEEFFECT "killstreak_idleeffect"
 
 bool g_bIgnoreWeaponSwitch[MAXPLAYERS + 1];
-bool g_bClientModelUpdateQueued[MAXPLAYERS + 1];
+#include "cosmetic_queue.sp"
+int g_LastModelSwitchRef[MAXPLAYERS + 1];
 ConVar sm_weapons_model_edict_reserve;
 bool g_bLoggedEdictReserve;
 
@@ -72,6 +73,7 @@ enum ModelAvailability {
 };
 
 StringMap g_ModelAvailabilityCache;
+StringMap g_WeaponModelIndices;
 
 void WeaponsModels_OnPluginStart() {
 	sm_weapons_model_edict_reserve = CreateConVar("sm_weapons_model_edict_reserve", "128",
@@ -188,7 +190,7 @@ void WeaponsModels_OnDroppedWeaponSpawnPost(int weapon) {
 	char wm[PLATFORM_MAX_PATH];
 	if (TF2CustAttr_GetString(weapon, "clientmodel override", wm, sizeof(wm))
 			|| TF2CustAttr_GetString(weapon, "worldmodel override", wm, sizeof(wm))) {
-		if (FileExists(wm, true)) {
+		if (FileExistsAndLog(wm, true)) {
 			SetEntityModel(weapon, wm);
 			SetWeaponWorldModel(weapon, wm);
 			Weapons_MarkValidatedAttachedEntity(weapon, GetEntityOwner(weapon), "dropped_weapon");
@@ -206,7 +208,7 @@ void WeaponsModels_OnInventoryAppliedPost(int client) {
 		return;
 	}
 	QueueClientModelUpdate(client);
-	ScheduleClientModelValidation(client);
+	WeaponsVisual_ValidateLater(client);
 	
 	/**
 	 * start processing weapon switches, since other plugins may be equipping new weapons in
@@ -215,24 +217,8 @@ void WeaponsModels_OnInventoryAppliedPost(int client) {
 	g_bIgnoreWeaponSwitch[client] = false;
 }
 
-void Frame_UpdateClientWeaponModel(any userid) {
-	int client = GetClientOfUserId(userid);
-	if (client > 0 && client <= MaxClients) {
-		g_bClientModelUpdateQueued[client] = false;
-	}
-	if (Weapons_IsValidClient(client)
-			&& ClientWeaponModelNeedsRefresh(client)) {
-		UpdateClientWeaponModel(client);
-	}
-}
-
 void QueueClientModelUpdate(int client) {
-	if (!Weapons_IsValidClient(client) || g_bClientModelUpdateQueued[client]) {
-		return;
-	}
-
-	g_bClientModelUpdateQueued[client] = true;
-	RequestFrame(Frame_UpdateClientWeaponModel, GetClientUserId(client));
+    WeaponsVisual_Queue(client, WEAPONS_VISUAL_MODEL);
 }
 
 void WeaponsModels_ApplyWeaponPaint(int client, int weapon) {
@@ -260,72 +246,8 @@ bool WeaponsModels_PaintNeedsRefresh(int client, int weapon) {
  * rebuilding models for whichever weapon happens to be active later.
  */
 void QueueWeaponBoundModelUpdate(int client, int weapon) {
-	if (!Weapons_IsValidClient(client) || !IsValidEntity(weapon)) {
-		return;
-	}
-
-	DataPack pack = new DataPack();
-	pack.WriteCell(GetClientUserId(client));
-	pack.WriteCell(EntIndexToEntRef(weapon));
-	RequestFrame(Frame_UpdateClientWeaponModelForWeapon, pack);
-}
-
-void Frame_UpdateClientWeaponModelForWeapon(any data) {
-	DataPack pack = view_as<DataPack>(data);
-	pack.Reset();
-	int userid = pack.ReadCell();
-	int weaponRef = pack.ReadCell();
-	delete pack;
-
-	int client = GetClientOfUserId(userid);
-	int weapon = EntRefToEntIndex(weaponRef);
-	if (!Weapons_IsValidClient(client) || !IsValidEntity(weapon)
-			|| weapon != TF2_GetClientActiveWeapon(client)
-			|| !ClientWeaponModelNeedsRefresh(client)) {
-		return;
-	}
-
-	UpdateClientWeaponModel(client, weapon);
-}
-
-void ScheduleClientModelValidation(int client) {
-	if (Weapons_IsValidClient(client)) {
-		CreateTimer(WEAPONS_MODEL_VALIDATION_DELAY, Timer_ValidateClientWeaponModel,
-			GetClientUserId(client), TIMER_FLAG_NO_MAPCHANGE);
-	}
-}
-
-void ScheduleWeaponBoundModelValidation(int client, int weapon) {
-	if (!Weapons_IsValidClient(client) || weapon <= MaxClients || !IsValidEntity(weapon)) {
-		return;
-	}
-
-	DataPack pack;
-	CreateDataTimer(WEAPONS_MODEL_VALIDATION_DELAY,
-		Timer_ValidateClientWeaponModelForWeapon, pack, TIMER_FLAG_NO_MAPCHANGE);
-	pack.WriteCell(GetClientUserId(client));
-	pack.WriteCell(EntIndexToEntRef(weapon));
-}
-
-Action Timer_ValidateClientWeaponModel(Handle timer, any userid) {
-	int client = GetClientOfUserId(userid);
-	if (Weapons_IsValidClient(client) && ClientWeaponModelNeedsRefresh(client)) {
-		UpdateClientWeaponModel(client);
-	}
-	return Plugin_Stop;
-}
-
-Action Timer_ValidateClientWeaponModelForWeapon(Handle timer, any data) {
-	DataPack pack = view_as<DataPack>(data);
-	pack.Reset();
-	int client = GetClientOfUserId(pack.ReadCell());
-	int weapon = EntRefToEntIndex(pack.ReadCell());
-	if (Weapons_IsValidClient(client) && weapon > MaxClients && IsValidEntity(weapon)
-			&& weapon == TF2_GetClientActiveWeapon(client)
-			&& ClientWeaponModelNeedsRefresh(client)) {
-		UpdateClientWeaponModel(client, weapon);
-	}
-	return Plugin_Stop;
+    if (weapon > MaxClients && IsValidEntity(weapon))
+        WeaponsVisual_Queue(client, WEAPONS_VISUAL_MODEL, EntIndexToEntRef(weapon));
 }
 
 Action WeaponsModels_OnPlayerSpawnPre(int client) {
@@ -358,10 +280,16 @@ void WeaponsModels_OnItemRuntimeStateReady(int client, int entity) {
 }
 
 void WeaponsModels_OnWeaponSwitchPost(int client, int weapon) {
-	if (!g_bIgnoreWeaponSwitch[client]) {
-		QueueWeaponBoundModelUpdate(client, weapon);
-		ScheduleWeaponBoundModelValidation(client, weapon);
+	// SDKHooks also reports unsuccessful attempts. The item-ready, paint
+	// and resupply paths still request an unconditional reconciliation.
+	if (g_bIgnoreWeaponSwitch[client] || weapon <= MaxClients || !IsValidEntity(weapon)
+			|| TF2_GetClientActiveWeapon(client) != weapon) return;
+	int ref = EntIndexToEntRef(weapon);
+	if (ref != g_LastModelSwitchRef[client] || ref != g_iAppliedWeaponRef[client]) {
+		g_LastModelSwitchRef[client] = ref;
+		WeaponsVisual_Queue(client, WEAPONS_VISUAL_MODEL, ref);
 	}
+	WeaponsVisual_ValidateLater(client, ref);
 }
 
 static void CopyKillstreakSheen(int weapon, int wearable) {
@@ -899,24 +827,14 @@ void WeaponsModels_OnObjectSappedPost(Event event, const char[] name, bool dontB
 	}
 }
 
+// Both callers already verified the model in the map availability cache.
+// Do not touch the animation override array, which breaks firing animations.
 bool SetWeaponWorldModel(int weapon, const char[] worldmodel) {
-	if (!FileExists(worldmodel, true)) {
-		return false;
-	}
-	
 	int model = PrecacheModelAndLog(worldmodel);
-	if (HasEntProp(weapon, Prop_Send, "m_iWorldModelIndex")) {
+	if (model <= 0) return false;
+	if (HasEntProp(weapon, Prop_Send, "m_iWorldModelIndex")
+			&& GetEntProp(weapon, Prop_Send, "m_iWorldModelIndex") != model) {
 		SetEntProp(weapon, Prop_Send, "m_iWorldModelIndex", model);
-	}
-	
-	/**
-	 * setting m_nModelIndexOverrides causes firing animations to break, but prevents the
-	 * weapon from showing up with the overwritten model in taunts
-	 * 
-	 * to display the overwritten world model on dropped items see OnDroppedWeaponSpawnPost
-	 */
-	for (int i = 1; i < GetEntPropArraySize(weapon, Prop_Send, "m_nModelIndexOverrides"); i++) {
-		// SetEntProp(weapon, Prop_Send, "m_nModelIndexOverrides", model, .element = i);
 	}
 	return true;
 }
@@ -1012,7 +930,7 @@ void ResetClientModelRefs(int client) {
 	g_iLastOffHandViewmodelRef[client] = INVALID_ENT_REFERENCE;
 	g_iAppliedWeaponRef[client] = INVALID_ENT_REFERENCE;
 	g_bIgnoreWeaponSwitch[client] = false;
-	g_bClientModelUpdateQueued[client] = false;
+	g_LastModelSwitchRef[client] = INVALID_ENT_REFERENCE;
 }
 
 bool MaybeRemoveWearable(int client, int wearableRef) {
@@ -1065,6 +983,8 @@ bool CanCreateOverrideWearable() {
 void ResetModelAvailabilityCache() {
 	delete g_ModelAvailabilityCache;
 	g_ModelAvailabilityCache = new StringMap();
+	delete g_WeaponModelIndices;
+	g_WeaponModelIndices = new StringMap();
 }
 
 bool FileExistsAndLog(const char[] path, bool use_valve_fs = false,
@@ -1086,9 +1006,12 @@ bool FileExistsAndLog(const char[] path, bool use_valve_fs = false,
 }
 
 int PrecacheModelAndLog(const char[] model, bool preload = false) {
-	int modelIndex = PrecacheModel(model, preload);
-	if (!modelIndex) {
-		LogError("Failed to precache model '%s'", model);
-	}
+	// Model indices are stable only for one map. Cache successful lookups
+	// and preserve explicit preload requests and retries after failure.
+	int modelIndex;
+	if (!preload && g_WeaponModelIndices.GetValue(model, modelIndex)) return modelIndex;
+	modelIndex = PrecacheModel(model, preload);
+	if (modelIndex > 0) g_WeaponModelIndices.SetValue(model, modelIndex);
+	else LogError("Failed to precache model '%s'", model);
 	return modelIndex;
 }

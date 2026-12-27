@@ -67,6 +67,7 @@ public void WeaponsGameplay_OnEnabledChanged(ConVar convar, const char[] oldValu
 		}
 
 		ResetClientArrays(client);
+		if (enabled) WeaponsGameplay_WatchClass(client);
 		if (enabled)
 		{
 			Harvester_SyncHealTimer(client);
@@ -138,6 +139,7 @@ public Action OnPlayerSpawn(Event event, const char[] name, bool dontBroadcast)
 	int client = GetClientOfUserId(userId);
 	if (client <= 0 || !IsClientInGame(client))
 		return Plugin_Continue;
+	WeaponsGameplay_WatchClass(client);
 	WeaponsMovement_OnPlayerSpawn(client);
 	BlastJumpJarate_ClearPending(client);
 	Escampette_QueueSpeedRecalculation(client);
@@ -164,6 +166,7 @@ public void Event_PlayerChangeClass(Event event, const char[] name, bool dontBro
 	int client = GetClientOfUserId(event.GetInt("userid"));
 	if (client > 0)
 	{
+		g_WatchMedic[client] = event.GetInt("class") == view_as<int>(TFClass_Medic);
 		Escampette_QueueSpeedRecalculation(client);
 		HuntingRevolver_ResetClient(client);
 		Harvester_ClearState(client);

@@ -1,82 +1,38 @@
-# Bounded CheckLag modes (1.7)
+# CheckLag 1.8.3
 
-The default remains `sm_checklag_mode 1`; valid values are 0..3. Mode changes
-are immediate and clear stale evidence. The upper bound is refreshed on plugin
-reload, including an engine ConVar retained from an older CheckLag build.
+The default is still `sm_checklag_mode 1`. Use mode 2 for rolling detection in ordinary play. Use mode 3 when callback and scheduler evidence is useful.
 
-| Mode | Continuous collection | Alert evidence |
-| --- | --- | --- |
-| 0 | No monitor or diagnostic collection | None |
-| 1 | Existing one-second tickrate monitor | Tickrate and observer-cost summaries |
-| 2 | Same producer-disabled path as 1; a primitive frame-gap observer | Same summaries plus worst coarse frame gap in the preceding five seconds |
-| 3 | Primitive frame observer, sampled callback timings, kernel counters at most once per second | Rate-limited, strictly bounded scope/call/frame and host-window detail |
+| Mode | Collection | Reporting |
+|---|---|---|
+| 0 | Disabled | No automatic alerts |
+| 1 | The one-second Plugin Statistics estimate | Legacy 62 TPS warning threshold |
+| 2 | Rolling rates, frame gaps and aggregate inventory activity | Compact alert with recent frame and loadout evidence |
+| 3 | Mode 2 plus sampled callback spans and host counters | Bounded timing, host and network detail |
 
-Mode 2 deliberately gives up callback attribution, network-loss/choke scans,
-kernel reads, strings and per-frame Profiler/self-profiler calls. Its frame
-path reads engine time and only queries the tick for gaps >=30ms stored in a fixed
-64-row ring. The basic record includes frame_age_ms (-1 if no gap was captured).
-Engine-time float precision is coarse on long-running servers:
-these are approximate stall measurements, not microsecond timings. Frame
-gaps include engine work, other plugins, sleeping and scheduler delays.
+## Rate detection
 
-Weapons turns off producer admission before the tick read outside mode 3.
-Its optional inventory detours are attached or detached on the next frame
-after a mode or diagnostics change, never in the middle of an item callback.
+The default rolling target is 66 TPS. `sm_checklag_min_tps` is capped at 99.5 percent of the engine target to allow for lower-tickrate configurations. An independent high-resolution clock covers four and twelve consecutive 16-frame blocks. On a 15 ms TF2 server these cover about one and three seconds. Every frame also checks the last 66 intervals using the engine time already read by the gap observer. The latter check catches a missed deadline that would otherwise disappear during catch-up ticks. A drop in any eligible 66-frame window is latched. The high-resolution short path requires two samples close to target, or one below 64 TPS. The longer path checks the full 192-frame measurement.
 
-Mode 3 is **not** the old full mode 2 under another number. It advertises
-producer profiling on one tick per sixteen-tick block, rotating the phase to
-avoid systematically missing periodic work. The shared producer include caches
-native availability/admission per tick, permits at most 32 timing starts per
-plugin on admitted ticks (nested scopes included), and submits only intervals
->=0.25ms. The receiver independently caps scope submissions at 32 per tick.
-This intentionally omits some operations/children; inclusive remainders are
-not exclusive CPU attribution. Missing sampled spans cannot exonerate a path.
-Existing compiled producers also receive sampled native admission, but Weapons
-must be rebuilt with the updated include to receive the producer-side cap.
+The monitor runs once per simulated second. It retains the worst pending measurement through the four-second notification cooldown. A long-lived low rate can produce one alert for an entire episode. When a round or map ends, a pending observation produces one compact log entry marked `closing=1` without another chat message. Explicit mode or target changes discard old state. Map and round starts, suspension and discontinuous simulation ticks also reset affected state. Active play during the initial quiet period can contribute data. Notifications wait until the quiet period ends. The DGM round native remains authoritative when available. Standalone TF2 installations can fall back to the engine round state with connected clients.
 
-Mode 3 kernel sampling is on the one-second monitor, **never** on the frame or
-scope hot path. A stall cannot force another counter read. CPU/wait/fault/I/O
-values describe an explicitly measured sampling window, not a specific frame.
-Unavailable counters remain -1. No external/native stack recorder is launched.
+The frame ring retains gaps from 20 ms for context during active sampling. Only gaps of at least 30 ms count toward the separate stall rule. With an otherwise healthy rate, two such gaps between polls or a single gap of at least 45 ms can trigger `tick_stall`. Mode 3 also detects runnable wait of at least three percent of a measured host window. This path has a separate 15-second cooldown. A process-wide counter or a nearby loadout alone does not prove causation.
 
-When the one-second rate is healthy, modes 2 and 3 check newly recorded
-gaps for one pause of at least 45 ms or two of at least 30 ms between polls.
-Mode 3 also checks for at least 30 ms of runnable wait per second of the
-actual host sample window. An increasing thread wait counter is usable even
-when the global scheduler statistics switch is off. Static, unavailable or
-reset counters yield no pressure alert. Wait over a window cannot prove
-that a particular tick missed its deadline.
+## Round transitions
 
-These stalls emit one compact tick_stall event at most every 15 seconds.
-The separate cooldown leaves normal tickrate alerts available. No additional
-timers, host reads or profiling samples are used.
+Modes 2 and 3 separately retain the first frame after teamplay_round_start. If the same round-start tick had at least ten inventory applications or the frame interval reached 25 ms, a delayed timer writes one `lag_round_start` record. It has `round_tick`, `frame_tick`, `inventory_count` and a coarse `frame_ms`. A missing or discontinuous frame reports zero. This record stays separate from gameplay rates, has no chat output and cannot consume the gameplay alert cooldown. No player or file scans occur in its frame callback.
 
-Each automatic tickrate drop emits three records in modes 1 and 2: the alert, one
-completed-observer summary and one emission-cost summary. Mode 3 adds at most
-two frame records, one host window, two scope summaries and two calls: at most
-ten records total. Detailed snapshots are separated by at least 15 seconds;
-other alerts and repeated manual snapshot requests downgrade to one basic
-snapshot (plus automatic observer summaries when applicable). Automatic alert
-cooldown remains four seconds. No synchronous database query or log write is
-performed on a frame/scope path.
+## Reading the data
 
-`sm_lagdetails` reads the saved/basic evidence. `sm_lagsnapshot` respects the
-selected mode and detail throttle. `sm_lagself` reports completed root wall
-time for the one-second monitor, incoming retained scopes and alert pipeline.
-The primitive frame observer is deliberately **not self-profiled**: its cost
-is not reported as zero. Independent matched workload/CPU/frame measurements
-must be used to evaluate its net impact. Summaries state `frame_path=unprofiled`.
+- `rate` is the reported TPS. Plugin Statistics 1.1.1 gives this same value to the numeric rate column for a measured CheckLag drop. Ordinary periodic samples and session aggregates remain independent. Older two-argument producers still work.
+- `alert_tick` is the notification time. `rate_end_tick` and `rate_frames` identify the worst sampled interval. If several 66-frame windows were combined, `low_windows`, `first_low` and `last_low` describe their count and range. Overlapping windows share ticks.
+- `inventory_count` and `inventory_tick` identify a nearby burst of post-inventory events when available. `inventory_near_frame` is contextual. Inventory events count applications and can include bots. They are not unique player counts.
+- `frame_peak_ms` reports the largest retained gap in the last five seconds. Zero means the ring has no qualifying gap. It can be zero during a smooth slowdown. `frame_tick` can differ from the end of the measured rate window. Engine time uses single-precision seconds, so a value right at the cutoff can differ slightly from an independent profiler.
+- The monitor is disabled outside active gameplay. Mode 0, gaps between telemetry samples and unobserved code paths all limit historical inference.
 
-Frame-to-scope correlation uses observer boundaries, not a guess based solely
-on tick numbers. SourceMod timers can run before `OnGameFrame` at the same tick.
-Boundaries do not restart on a round reset while old scope rows still exist;
-scope age is checked explicitly. Mode/map resets clear both scope and frame
-state. Mode 2 never claims callback ownership.
+## Overhead and diagnostics
 
-## Validation
+The rate rings have fixed capacity. No formatting, network operations or file reads happen inside the per-frame rate path. The high-resolution clock is reused, with a sample every 16 frames. Mode 2 does not enable producer timing or kernel reads. Mode 3 rotates its sampling phase across blocks. It accepts up to 32 timing starts from a producer on an admitted tick and up to 32 submitted spans on the receiving tick. Spans below 0.25 ms are omitted. A missing sampled callback does not rule out a cost. Timings can nest and must not be added.
 
-Run `python3 tools/tests/test_checklag_modes.py`. Compile and run the existing
-`tools/tests/checklag_probe.sp` on MGE: 76 checks, zero failures; it uses an
-in-memory sink and never creates fake production incidents. Controlled alert
-validation and the paired 16-bot weapons/hats workload live only on the Debug
-branch. Keep private fixtures, captures, identities and raw logs out of Git.
+The optional inventory stage detours attach only in mode 3 when `sm_weapons_inventory_diagnostics` is enabled. SourceMod installs or removes these on the next frame. Host sampling is limited to once a second. A missing counter reports -1. No external profiler is launched.
+
+Server administrators can inspect `sm_lagdetails`, `sm_lagself`, `sm_lagsnapshot`, `sm_weapons_visual_status`, `sm_weapons_loadout_status` and `sm_weapons_ext_status`. Manual snapshots are distinct from automatic alerts. The self report excludes the continuous frame path. The test kit measures that path separately.

@@ -31,8 +31,8 @@ void WeaponsGameplay_HookCriticalShotEntity(int weapon, const char[] classname)
 {
 	if (dhook_CTFWeaponBase_CanFireCriticalShot == null
 		|| !WeaponsGameplay_IsEntityIndex(weapon)
-		|| !IsValidEntity(weapon)
-		|| !WeaponsGameplay_IsCriticalShotHookClass(classname))
+		|| !WeaponsGameplay_IsCriticalShotHookClass(classname)
+		|| !IsValidEntity(weapon))
 	{
 		return;
 	}
@@ -46,8 +46,8 @@ void WeaponsGameplay_HookShortCircuitEntity(int weapon, const char[] classname)
 		|| dhook_CTFWeaponBase_SecondaryAttack == null
 		|| weapon <= MaxClients
 		|| weapon >= MAX_TRACKED_ENTITIES
-		|| !IsValidEntity(weapon)
 		|| !StrEqual(classname, "tf_weapon_mechanical_arm")
+		|| !IsValidEntity(weapon)
 		|| g_bShortCircuitAttackHooks[weapon])
 	{
 		return;

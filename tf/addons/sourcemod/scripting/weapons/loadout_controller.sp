@@ -202,6 +202,8 @@ void Weapons_ApplyLoadoutPass(int client, int playerClass, int serial)
     int revision = g_WeaponsLoadoutRevision[client];
     for (int slot = 0; slot < NUM_ITEMS; slot++)
     {
+        if (revision == g_WeaponsLoadoutRevision[client] && g_CurrentLoadout[client][playerClass][slot].IsEmpty())
+            continue;
         if (GetClientFromSerial(serial) != client || !IsClientInGame(client)
             || view_as<int>(TF2_GetPlayerClass(client)) != playerClass)
         {
@@ -212,17 +214,13 @@ void Weapons_ApplyLoadoutPass(int client, int playerClass, int serial)
             Weapons_QueueLoadoutRefresh(client);
             return;
         }
-        if (g_CurrentLoadout[client][playerClass][slot].IsEmpty())
-        {
-            continue;
-        }
         CustomItemDefinition item;
         if (!g_CurrentLoadout[client][playerClass][slot].GetItemDefinition(item))
         {
             continue;
         }
         // Keep the saved choice, but do not create or repair a prohibited PDA.
-        if (WeaponsBuildings_ShouldBlockCustomItem(client, item))
+        if (playerClass == view_as<int>(TFClass_Engineer) && WeaponsBuildings_ShouldBlockCustomItem(client, item))
         {
             WeaponsBuildings_NoteSkippedCustomTool(client);
             continue;
@@ -416,13 +414,18 @@ MRESReturn WeaponsProfiled_OnManageRegularWeaponsPre(int client)
     {
         int entity = EntRefToEntIndex(g_CurrentLoadout[client][playerClass][slot].entity);
         if (entity <= MaxClients || !IsValidEntity(entity)) continue;
-        CustomItemDefinition item;
-        if (g_CurrentLoadout[client][playerClass][slot].GetItemDefinition(item)
-            && WeaponsBuildings_ShouldBlockCustomItem(client, item)) continue;
-        int baseItem = FindBaseItem(playerClass, slot);
-        if (baseItem == TF_ITEMDEF_DEFAULT) continue;
+        // Most attached items already belong to this class. Do not build the
+        // base-item table, decode a selection or consult tool policy on a no-op.
         int itemdef = GetEntProp(entity, Prop_Send, "m_iItemDefinitionIndex");
         if (TF2Econ_GetItemLoadoutSlot(itemdef, playerClass) != -1) continue;
+        if (playerClass == TFClass_Engineer)
+        {
+            CustomItemDefinition item;
+            if (g_CurrentLoadout[client][playerClass][slot].GetItemDefinition(item)
+                && WeaponsBuildings_ShouldBlockCustomItem(client, item)) continue;
+        }
+        int baseItem = FindBaseItem(playerClass, slot);
+        if (baseItem == TF_ITEMDEF_DEFAULT) continue;
         char classname[64];
         TF2Econ_GetItemClassName(baseItem, classname, sizeof(classname));
         TF2Econ_TranslateWeaponEntForClass(classname, sizeof(classname), playerClass);
@@ -466,12 +469,16 @@ MRESReturn WeaponsProfiled_OnManageRegularWeaponsPost(int client)
         if (entity <= MaxClients || !IsValidEntity(entity)) continue;
         CustomItemDefinition item;
         if (!g_CurrentLoadout[client][playerClass][slot].GetItemDefinition(item)) continue;
-        if (WeaponsBuildings_ShouldBlockCustomItem(client, item)) continue;
+        if (playerClass == TFClass_Engineer && WeaponsBuildings_ShouldBlockCustomItem(client, item)) continue;
         char classname[64];
         strcopy(classname, sizeof(classname), item.className);
         TF2Econ_TranslateWeaponEntForClass(classname, sizeof(classname), playerClass);
-        SetEntProp(entity, Prop_Send, "m_iItemDefinitionIndex", item.defindex);
-        SetEntPropString(entity, Prop_Data, "m_iClassname", classname);
+        if (GetEntProp(entity, Prop_Send, "m_iItemDefinitionIndex") != item.defindex)
+            SetEntProp(entity, Prop_Send, "m_iItemDefinitionIndex", item.defindex);
+        char currentClass[64];
+        GetEntityClassname(entity, currentClass, sizeof(currentClass));
+        if (!StrEqual(currentClass, classname))
+            SetEntPropString(entity, Prop_Data, "m_iClassname", classname);
         Weapons_MarkValidatedAttachedEntity(
             entity,
             client,
@@ -885,12 +892,14 @@ Action DisplayItemDescriptions(int client, int argc)
 bool FormatItemDescription(const CustomItemDefinition item, char[] buffer, int maxlen)
 {
     buffer[0] = '\0';
-    if (!item.descriptionPositive[0] && !item.descriptionNeutral[0] && !item.descriptionNegative[0]) return false;
+    CustomItemDescription description;
+    g_CustomDescriptions.GetArray(item.uid, description, sizeof(description));
+    if (!description.descriptionPositive[0] && !description.descriptionNeutral[0] && !description.descriptionNegative[0]) return false;
     FormatEx(buffer, maxlen, "{gold}%s{default}:", item.displayName);
     bool needsComma;
-    if (item.descriptionPositive[0]) AppendItemDescriptionPart(buffer, maxlen, "{green}", item.descriptionPositive, needsComma);
-    if (item.descriptionNeutral[0]) AppendItemDescriptionPart(buffer, maxlen, "{default}", item.descriptionNeutral, needsComma);
-    if (item.descriptionNegative[0]) AppendItemDescriptionPart(buffer, maxlen, "{red}", item.descriptionNegative, needsComma);
+    if (description.descriptionPositive[0]) AppendItemDescriptionPart(buffer, maxlen, "{green}", description.descriptionPositive, needsComma);
+    if (description.descriptionNeutral[0]) AppendItemDescriptionPart(buffer, maxlen, "{default}", description.descriptionNeutral, needsComma);
+    if (description.descriptionNegative[0]) AppendItemDescriptionPart(buffer, maxlen, "{red}", description.descriptionNegative, needsComma);
     return true;
 }
 

@@ -442,17 +442,18 @@ static bool CustomHats_CanDisplayParticle(int client)
 
 void CustomHats_AttachParticle(int client, int wearable, int hatIndex)
 {
-	if (!CustomHats_CanDisplayParticle(client) || !IsHatIndexValid(hatIndex)
-		|| wearable <= MaxClients || wearable >= sizeof(g_iHatParticleRef) || !IsValidEntity(wearable))
-		return;
+	if (!IsHatIndexValid(hatIndex) || wearable <= MaxClients || wearable >= sizeof(g_iHatParticleRef)
+		|| !IsValidEntity(wearable) || !Client_IsInGame(client)) return;
 	int classIndex = view_as<int>(TF2_GetPlayerClass(client));
-	if (classIndex < 1 || classIndex > 9)
-		return;
+	// Most variants do not have an attached particle. Avoid copying paths
+	// or querying cloak/disguise conditions until an emitter is possible.
+	if (classIndex < 1 || classIndex > 9
+		|| !g_HatClassVariants[hatIndex][classIndex].particleReady
+		|| g_HatClassVariants[hatIndex][classIndex].particleInModel
+		|| EntRefToEntIndex(g_iHatParticleRef[wearable]) != INVALID_ENT_REFERENCE
+		|| !CustomHats_CanDisplayParticle(client)) return;
 	HatClassVariant classAssets;
 	classAssets = g_HatClassVariants[hatIndex][classIndex];
-	if (!classAssets.particleReady || classAssets.particleInModel
-		|| EntRefToEntIndex(g_iHatParticleRef[wearable]) != INVALID_ENT_REFERENCE)
-		return;
 	int attachment;
 	if (classAssets.particleAttachment[0])
 	{

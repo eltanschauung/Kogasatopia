@@ -55,7 +55,7 @@ public Plugin myinfo =
     name = "Weapons",
     author = "nosoop, Hombre, tsuza, Mir, Huutti, Utsuho, Sappykun, Nanochip, Leonardo, FlaminSarge, AndrewBetson, rtldg, pufftwitt, MikeJS, Jaro 'Monkeys' Vanderheijden, Codex",
     description = "Unified custom weapons, weapon behavior, models, sounds, and loadouts.",
-    version = "7.4.1" ... VERSION_SUFFIX,
+    version = "7.5.2" ... VERSION_SUFFIX,
     url = "https://kogasa.tf"
 };
 
@@ -154,6 +154,7 @@ public APLRes AskPluginLoad2(Handle self, bool late, char[] error, int maxlen)
 
 public void OnPluginStart()
 {
+    RegAdminCmd("sm_weapons_visual_status", WeaponsVisual_Status, ADMFLAG_ROOT);
     WeaponsEcon_OnPluginStart();
     WeaponsView_OnPluginStart();
     WeaponsSentry_OnPluginStart();
@@ -317,7 +318,7 @@ void Weapons_NotifyItemRuntimeStateReadyImpl(int client, int entity)
     if (!Weapons_LoadoutIdentityMatches(serial, client, ref, entity)) return;
     WeaponsBuildings_OnItemRuntimeStateReady(client, entity);
     if (!Weapons_LoadoutIdentityMatches(serial, client, ref, entity)
-        || g_hOnItemRuntimeStateReady == null) return;
+        || g_hOnItemRuntimeStateReady == null || !GetForwardFunctionCount(g_hOnItemRuntimeStateReady)) return;
     profile = KogasaPerfBegin();
     Call_StartForward(g_hOnItemRuntimeStateReady);
     Call_PushCell(client);
@@ -382,6 +383,7 @@ public void OnMapStart()
 
 public void OnMapEnd()
 {
+    WeaponsVisual_ResetMap();
     WeaponsBuildings_ResetAll();
     RemoveAllHats();
     CustomHats_ResetParticles();
@@ -415,6 +417,8 @@ public void OnClientPostAdminCheck(int client)
 
 public void OnClientDisconnect(int client)
 {
+    WeaponsVisual_ResetClient(client);
+    g_IgnoredBotSwitch[client] = 0;
     WeaponsBuildings_ResetClient(client);
     WeaponsCommands_ResetClient(client);
     Weapons_ResetLoadoutRequests(client);
@@ -442,6 +446,7 @@ public void Weapons_OnInventoryApplied(Event event, const char[] name, bool dont
     int client = GetClientOfUserId(userid);
     if (!Client_IsInGame(client)) return;
     int profile = KogasaPerfBegin();
+    WeaponsGameplay_WatchClass(client);
     CustomHats_OnInventoryApplied(client);
     WeaponsGameplay_OnResupply(client, userid);
     WeaponsView_ReconcileInventory(client);
@@ -453,6 +458,10 @@ public void Weapons_OnInventoryApplied(Event event, const char[] name, bool dont
 
 void Weapons_OnWeaponSwitchPost(int client, int weapon)
 {
+    // SDKHooks still calls post after a rejected redundant switch.
+    int ignored = g_IgnoredBotSwitch[client];
+    g_IgnoredBotSwitch[client] = 0;
+    if (ignored && weapon > MaxClients && EntRefToEntIndex(ignored) == weapon) return;
     Harvester_SyncCritBoost(client);
     Plasma_OnWeaponSwitchPost(client);
     WeaponsMovement_OnWeaponSwitchPost(client, weapon);

@@ -11,10 +11,12 @@
  *
  * @param eventName Stable event identifier.
  * @param message   Optional application-specific payload.
+ * @param measured  Rolling rate for CheckLag tickrate_drop only. Zero retains
+ *                  the provider default. Older providers ignore this argument.
  * @return          True when the event was accepted into the SourceMod queue.
  * @error           Invalid event name or an unavailable provider plugin.
  */
-native bool PluginStats_Record(const char[] eventName, const char[] message = "");
+native bool PluginStats_Record(const char[] eventName, const char[] message = "", float measured = 0.0);
 
 /** Returns the provider's latest one-second observed server tickrate. */
 native float PluginStats_GetObservedTickrate();

@@ -58,6 +58,28 @@ class ModePolicy(unittest.TestCase):
         self.assertIn('if (now < g_LagHostNextAt) return 0;',poll)
         self.assertNotIn('!stalled',poll)
         self.assertEqual(constant(HOST,'CHECKLAG_HOST_INTERVAL'),1)
+    def test_round_tail_records_once_without_chat(self):
+        close=body(MAIN,'void CheckLag_FinishActiveWindow()')
+        self.assertIn('g_LagRate.pendingFrames > 0',close)
+        self.assertIn('!g_LagRateActive',close)
+        self.assertLess(close.index('CheckLag_LogBasicSnapshot'),close.index('CheckLag_RateStop'))
+        self.assertNotRegex(close,r'PrintToChat|HostPoll|GetClient|CheckLag_LogSnapshot')
+        self.assertIn('CheckLag_FinishActiveWindow()',body(MAIN,'public void OnMapEnd()'))
+        self.assertIn('CheckLag_FinishActiveWindow()',body(MAIN,'public void Event_RoundQuietPeriod('))
+        self.assertIn('CheckLag_FinishActiveWindow()',body(MAIN,'Action CheckLag_MonitorTickrate()'))
+        self.assertIn('closing=1',body(DIAG,'void CheckLag_LogBasicSnapshot('))
+
+    def test_quiet_transition_is_separate_from_live_alerts(self):
+        record=uncomment(body(DIAG,'Action CheckLag_SaveRoundSample('))
+        self.assertIn('generation != s_RoundGeneration',record)
+        self.assertIn('s_RoundInventory < 10 && s_RoundInterval < 25.0',record)
+        self.assertIn('PluginStats_Record("lag_round_start"',record)
+        self.assertNotRegex(record,r'PrintToChat|tickrate_drop|g_NextAdminAlertAt|HostPoll')
+        frame=uncomment(body(DIAG,'static void CheckLag_ObserveRoundBoundary('))
+        self.assertNotRegex(frame,r'PluginStats_Record|OpenFile|FormatEx|LogMessage|MaxClients')
+        self.assertIn('elapsed == 1',frame)
+        self.assertIn('CheckLag_CancelRoundSample()',body(DIAG,'void CheckLag_ResetFrames()'))
+
     def test_per_tick_and_output_budgets(self):
         self.assertEqual(constant(DIAG,'CHECKLAG_SCOPE_TICK_BUDGET'),32)
         self.assertIn('g_KogasaPerfStarts >= 32',PERF)

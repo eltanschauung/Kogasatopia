@@ -220,6 +220,7 @@ public MRESReturn CanFireCriticalShot_Post(int weapon, DHookReturn hReturn, DHoo
 // Gas passer buff is a candidate for removal, it's uninspired and could be more creative
 public void TF2_OnConditionAdded(int client, TFCond condition)
 {
+	if (condition == TFCond_Bonked) g_WatchBonk[client] = true;
 	CustomHats_OnConditionChanged(client, condition);
 	if (!WeaponsGameplay_IsEnabled())
 	{
@@ -282,6 +283,7 @@ public void TF2_OnConditionAdded(int client, TFCond condition)
 
 void WeaponsGameplay_OnConditionRemoved(int client, TFCond condition)
 {
+	if (condition == TFCond_Bonked) g_WatchBonk[client] = false;
 	if (condition == TFCond_Cloaked)
 	{
 		Escampette_RecalculateSpeed(client);

@@ -3,6 +3,8 @@
 // Preserves the game's attribute types, runtime ownership, and cache invalidation.
 #include "attributes.h"
 #include <algorithm>
+#include <deque>
+#include <string_view>
 #include <vector>
 #include <unordered_set>
 
@@ -33,7 +35,8 @@ void (*copyString)(uintptr_t, const char **);
 PooledString (*pooledString)(const char *);
 int changedSlot, initSlot, networkSlot, parseSlot, unloadSlot;
 void *schemaIdentity;
-std::unordered_map<std::string, void *> names;
+std::deque<std::string> nameStorage;
+std::unordered_map<std::string_view, void *> names;
 std::unordered_map<int, void *> definitions;
 struct Managed { void *type; uint32_t value; };
 std::vector<Managed> managed;
@@ -43,7 +46,7 @@ std::unordered_set<uint32_t> managedValues;
 void *Schema() {
     void *current = schema();
     if (current != schemaIdentity) {
-        names.clear(); definitions.clear(); schemaIdentity = current;
+        names.clear(); nameStorage.clear(); definitions.clear(); schemaIdentity = current;
     }
     return current;
 }
@@ -63,7 +66,10 @@ void *Definition(const char *name) {
     auto found = names.find(name);
     if (found != names.end()) return found->second;
     void *result = definitionByName(current, name);
-    if (result) names.emplace(name, result);
+    if (result) {
+        nameStorage.emplace_back(name);
+        names.emplace(std::string_view(nameStorage.back()), result);
+    }
     return result;
 }
 void *List(IPluginContext *ctx, cell_t ref, bool required = true) {
@@ -111,7 +117,7 @@ void Cleanup() {
     }
     for (auto &value : managed) Virtual<void, uint32_t *>(value.type, unloadSlot, &value.value);
     managed.clear(); stringValues.clear(); managedValues.clear();
-    names.clear(); definitions.clear(); schemaIdentity = nullptr;
+    names.clear(); nameStorage.clear(); definitions.clear(); schemaIdentity = nullptr;
 }
 cell_t Set(IPluginContext *ctx, const cell_t *p, bool byName) {
     void *list = List(ctx, p[1]); if (!list) return 0;
@@ -311,6 +317,6 @@ bool SetAttribute(CBaseEntity *entity,int definition,float value) {
     if(!list || !def) return false;
     setRuntime(list,def,value); return true;
 }
-void InvalidateAttributeDefinitions() { names.clear(); definitions.clear(); schemaIdentity=nullptr; }
+void InvalidateAttributeDefinitions() { names.clear(); nameStorage.clear(); definitions.clear(); schemaIdentity=nullptr; }
 }
 SDKExtension &AttributesModule() { return weapons_services::module; }

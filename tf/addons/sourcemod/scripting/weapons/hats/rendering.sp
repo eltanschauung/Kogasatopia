@@ -1,11 +1,10 @@
-void ApplyCustomModel(int entity, const char[] modelPath)
+void ApplyCustomModel(int entity, const char[] modelPath, int modelIndex)
 {
 	if (!modelPath[0])
 	{
 		return;
 	}
 
-	int modelIndex = PrecacheModel(modelPath, true);
 	SetEntityModel(entity, modelPath);
 	SetEntProp(entity, Prop_Send, "m_nModelIndex", modelIndex);
 	if (HasEntProp(entity, Prop_Send, "m_bValidatedAttachedEntity"))

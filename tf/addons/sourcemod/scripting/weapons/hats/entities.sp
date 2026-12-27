@@ -15,8 +15,14 @@ void EquipHat(int client, int hatIndex)
 	int classIndex = view_as<int>(playerClass);
 	char model[PLATFORM_MAX_PATH];
 	strcopy(model, sizeof(model), g_HatClassVariants[hatIndex][classIndex].model);
-	if (!model[0] || !FileExists(model, true))
-		return;
+	int modelIndex = g_HatModelIndex[hatIndex][classIndex];
+	if (!modelIndex)
+	{
+		if (!model[0] || !FileExists(model, true)) return;
+		modelIndex = PrecacheModel(model, true);
+		if (modelIndex <= 0) return;
+		g_HatModelIndex[hatIndex][classIndex] = modelIndex;
+	}
 	int hideDefIndex = GetHideDefIndexForClass(hatIndex, classIndex);
 	if (hideDefIndex > 0)
 	{
@@ -35,7 +41,7 @@ void EquipHat(int client, int hatIndex)
 	int paint = g_Hats[hatIndex].force
 		? ClampPaintIndex(g_Hats[hatIndex].defaultPaint)
 		: g_iHatPaintChoice[client][hatIndex];
-	int wearable = CreateHat(client, model, hatDefIndex, g_Hats[hatIndex].level, g_Hats[hatIndex].quality, paint, g_Hats[hatIndex].style, g_Hats[hatIndex].hasModelScale, g_Hats[hatIndex].modelScale);
+	int wearable = CreateHat(client, model, modelIndex, hatDefIndex, g_Hats[hatIndex].level, g_Hats[hatIndex].quality, paint, g_Hats[hatIndex].style, g_Hats[hatIndex].hasModelScale, g_Hats[hatIndex].modelScale);
 	if (wearable != -1)
 	{
 		if (g_Hats[hatIndex].bluSkin >= 0 && GetClientTeam(client) == view_as<int>(TFTeam_Blue))
@@ -57,6 +63,12 @@ void RemoveHatIndex(int client, int hatIndex)
 		return;
 	}
 
+	if (g_iHatRef[client][hatIndex] == INVALID_ENT_REFERENCE
+			&& g_iHideHatRef[client][hatIndex] == INVALID_ENT_REFERENCE)
+	{
+		g_iHatEquippedClass[client][hatIndex] = 0;
+		return;
+	}
 	int ent = EntRefToEntIndex(g_iHatRef[client][hatIndex]);
 	int hideEnt = EntRefToEntIndex(g_iHideHatRef[client][hatIndex]);
 	g_iHatRef[client][hatIndex] = INVALID_ENT_REFERENCE;
@@ -86,7 +98,8 @@ void RemoveHat(int client, int hatIndex)
 	{
 		for (int i = 0; i < MAX_HATS; i++)
 		{
-			RemoveHatIndex(client, i);
+			if (g_iHatRef[client][i] != INVALID_ENT_REFERENCE || g_iHideHatRef[client][i] != INVALID_ENT_REFERENCE)
+				RemoveHatIndex(client, i);
 		}
 		return;
 	}
@@ -130,7 +143,7 @@ int CreateWearableBase(int client, int itemIndex, int level, int quality)
 	return entity;
 }
 
-int CreateHat(int client, const char[] modelPath, int itemIndex, int level, int quality, int paint, int style, bool hasModelScale, float modelScale)
+int CreateHat(int client, const char[] modelPath, int modelIndex, int itemIndex, int level, int quality, int paint, int style, bool hasModelScale, float modelScale)
 {
 	int entity = CreateWearableBase(client, itemIndex, level, quality);
 	if (entity == -1)
@@ -138,7 +151,7 @@ int CreateHat(int client, const char[] modelPath, int itemIndex, int level, int 
 		return -1;
 	}
 
-	ApplyCustomModel(entity, modelPath);
+	ApplyCustomModel(entity, modelPath, modelIndex);
 	ApplyModelScale(entity, hasModelScale, modelScale);
 
 	if (paint > 0)

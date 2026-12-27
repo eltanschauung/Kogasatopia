@@ -24,6 +24,13 @@ void CheckLag_ApplyMode()
     delete g_AdminMonitorTimer;
     g_AdminMonitorTimer = null;
     CheckLag_ResetProfilingState();
+    if (g_CheckLagMode >= 2 && !g_LagWatchingInventory)
+        g_LagWatchingInventory = HookEventEx("post_inventory_application", CheckLag_InventoryEvent, EventHookMode_PostNoCopy);
+    else if (g_CheckLagMode < 2 && g_LagWatchingInventory)
+    {
+        UnhookEvent("post_inventory_application", CheckLag_InventoryEvent, EventHookMode_PostNoCopy);
+        g_LagWatchingInventory = false;
+    }
     g_RoundQuietUntil = GetEngineTime() + 5.0;
     g_NextAdminAlertAt = g_RoundQuietUntil;
     if (g_CheckLagMode > 0)

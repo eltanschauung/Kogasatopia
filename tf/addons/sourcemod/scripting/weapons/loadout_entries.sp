@@ -25,8 +25,8 @@ enum struct LoadoutEntry {
 	 * (i.e., external plugin-granted) item that is set will take priority.
 	 */
 	bool GetItemDefinition(CustomItemDefinition item) {
-		return GetCustomItemDefinition(this.override_uid, item)
-				|| GetCustomItemDefinition(this.uid, item);
+		return (this.override_uid[0] && GetCustomItemDefinition(this.override_uid, item))
+				|| (this.uid[0] && GetCustomItemDefinition(this.uid, item));
 	}
 	
 	/**

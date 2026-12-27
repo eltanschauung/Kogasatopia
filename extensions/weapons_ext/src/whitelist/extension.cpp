@@ -130,7 +130,8 @@ static cell_t EndInventory(IPluginContext *, const cell_t *params) {
         g_Transactions[params[1]].End();
     return 0;
 }
-static Reason EvaluatePlayer(void *entity, int client, int playerClass, int slot, void *&replacement, bool *unavailable = nullptr) {
+static Reason EvaluatePlayer(void *entity, int client, int playerClass, int slot, void *&replacement, bool *unavailable = nullptr,
+                             void *const *currentStock = nullptr) {
     replacement = nullptr;
     if (unavailable) *unavailable = false;
     if (!g_Ready) return Allowed;
@@ -152,7 +153,10 @@ static Reason EvaluatePlayer(void *entity, int client, int playerClass, int slot
         // Unauthenticated humans cannot enter this path.
         if (player->IsFakeClient()) {
             const auto stockSlot = [&](int checkSlot) {
-                void *actual = g_LoadoutHook.unsafe_call<void *>(entity, playerClass, checkSlot, false);
+                // Reuse the caller's original unfiltered result for the exact
+                // same slot. Repeat the remaining combo checks as before.
+                void *actual = currentStock && checkSlot == slot ? *currentStock
+                    : g_LoadoutHook.unsafe_call<void *>(entity, playerClass, checkSlot, false);
                 if (!actual || !Initialized(actual)) return true;
                 void *base = g_GetBase(manager, playerClass, checkSlot);
                 return Initialized(base) && Quality(actual) == 0 && g_GetIndex(actual) == g_GetIndex(base);
@@ -199,14 +203,11 @@ static cell_t Evaluate(IPluginContext *context, const cell_t *params) {
     return reason;
 }
 
-static void *ItemView(int reference) {
-    CBaseEntity *entity = gamehelpers->ReferenceToEntity(reference);
-    // Never retain CEconItemView pointers. ReferenceToEntity checks the serial
-    // on every use, including a deferred placeholder being deleted by TF2.
+static void *ItemView(CBaseEntity *entity) {
+    // No view or entity address is persisted in the transaction cache.
     return entity ? reinterpret_cast<char *>(entity) + g_ItemOffset : nullptr;
 }
-static bool Removing(int reference) {
-    CBaseEntity *entity = gamehelpers->ReferenceToEntity(reference);
+static bool Removing(CBaseEntity *entity) {
     if (!entity) return true;
     if (g_FlagsOffset < 0) {
         sm_datatable_info_t flags;
@@ -230,8 +231,10 @@ static void *ResolveCustom(int client, int playerClass, int slot) {
     const bool inInventory = g_Transactions[client].depth != 0;
     if (cache.Reusable(entry, inInventory)) {
         if (entry.reference == weapons_loadout::kNoEntity) { ++g_CacheHits; return nullptr; }
-        if (entry.placeholder || !Removing(entry.reference)) {
-            if (void *view = ItemView(entry.reference)) { ++g_CacheHits; return view; }
+        CBaseEntity *resolved = gamehelpers->ReferenceToEntity(entry.reference);
+        if (resolved && (entry.placeholder || !Removing(resolved))) {
+            ++g_CacheHits;
+            return ItemView(resolved);
         }
     }
     const uint64_t epoch = cache.epoch;
@@ -246,8 +249,10 @@ static void *ResolveCustom(int client, int playerClass, int slot) {
     if (error != SP_ERROR_NONE || epoch != cache.epoch) return nullptr;
     cache.Store(entry, epoch, reference, inInventory);
     // The existing deferred-equip placeholder intentionally has FL_KILLME.
-    entry.placeholder = reference != weapons_loadout::kNoEntity && Removing(reference);
-    return reference != weapons_loadout::kNoEntity ? ItemView(reference) : nullptr;
+    CBaseEntity *resolved = reference == weapons_loadout::kNoEntity ? nullptr
+        : gamehelpers->ReferenceToEntity(reference);
+    entry.placeholder = resolved && Removing(resolved);
+    return ItemView(resolved);
 }
 static void *GetLoadoutItem(void *entity, int playerClass, int slot, bool reportWhitelist) {
     // Inventory belongs to the game thread. An unexpected worker must not
@@ -262,7 +267,8 @@ static void *GetLoadoutItem(void *entity, int playerClass, int slot, bool report
     if (client <= 0 || client > playerhelpers->GetMaxClients()) return result;
     void *replacement;
     bool inventoryUnavailable = false;
-    Reason reason = EvaluatePlayer(entity, client, playerClass, slot, replacement, &inventoryUnavailable);
+    Reason reason = EvaluatePlayer(entity, client, playerClass, slot, replacement, &inventoryUnavailable,
+                                   reportWhitelist ? nullptr : &result);
     if (inventoryUnavailable) return replacement;
     if (reason != Allowed) {
         result = replacement;

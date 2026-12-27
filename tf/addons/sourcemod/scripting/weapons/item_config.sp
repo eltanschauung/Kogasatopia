@@ -4,15 +4,21 @@
 
 #include <stocksoup/files>
 
+// Menu text remains keyed by UID. Inventory resolution no longer copies
+// three 512-byte description buffers for each slot or lookup.
+enum struct CustomItemDescription {
+	char descriptionPositive[MAX_ITEM_DESCRIPTION_LENGTH];
+	char descriptionNeutral[MAX_ITEM_DESCRIPTION_LENGTH];
+	char descriptionNegative[MAX_ITEM_DESCRIPTION_LENGTH];
+}
+StringMap g_CustomDescriptions;
+
 enum struct CustomItemDefinition {
 	KeyValues source;
 	
 	char uid[MAX_ITEM_IDENTIFIER_LENGTH];
 	int defindex;
 	char displayName[128];
-	char descriptionPositive[MAX_ITEM_DESCRIPTION_LENGTH];
-	char descriptionNeutral[MAX_ITEM_DESCRIPTION_LENGTH];
-	char descriptionNegative[MAX_ITEM_DESCRIPTION_LENGTH];
 	KeyValues localizedNames;
 	char className[128];
 	int loadoutPosition[NUM_PLAYER_CLASSES];
@@ -124,7 +130,9 @@ void LoadWeaponsConfig() {
 	}
 	
 	delete g_CustomItems;
+	delete g_CustomDescriptions;
 	g_CustomItems = new StringMap();
+	g_CustomDescriptions = new StringMap();
 	
 	if (itemSchema.GotoFirstSubKey()) {
 		// we have items, go parse 'em
@@ -142,7 +150,7 @@ void LoadWeaponsConfig() {
 	// TODO process other config logic here.
 }
 
-void ReadItemDescription(KeyValues config, CustomItemDefinition item) {
+void ReadItemDescription(KeyValues config, CustomItemDescription item) {
 	item.descriptionPositive[0] = '\0';
 	item.descriptionNeutral[0] = '\0';
 	item.descriptionNegative[0] = '\0';
@@ -168,7 +176,8 @@ bool CreateItemFromSection(KeyValues config) {
 	config.GetSectionName(item.uid, sizeof(item.uid));
 	
 	config.GetString("name", item.displayName, sizeof(item.displayName));
-	ReadItemDescription(config, item);
+	CustomItemDescription text;
+	ReadItemDescription(config, text);
 	
 	char inheritFromItem[64];
 	config.GetString("inherits", inheritFromItem, sizeof(inheritFromItem));
@@ -265,6 +274,7 @@ bool CreateItemFromSection(KeyValues config) {
 		config.GoBack();
 	}
 	
+	g_CustomDescriptions.SetArray(item.uid, text, sizeof(text));
 	g_CustomItems.SetArray(item.uid, item, sizeof(item));
 	return true;
 }
@@ -508,13 +518,11 @@ bool EnsureCustomItemRuntimeAttributes(int itemEntity,
 		restored = true;
 	}
 
-	if (item.customAttributes) {
-		KeyValues currentAttributes = TF2CustAttr_GetAttributeKeyValues(itemEntity);
-		if (!currentAttributes) {
-			TF2CustAttr_UseKeyValues(itemEntity, item.customAttributes);
-			restored = true;
-		}
-		delete currentAttributes;
+	// Only presence is needed. The validating internal lookup borrows the
+	// live handle, whereas the public accessor deep-copies the entire tree.
+	if (item.customAttributes && WeaponsCustomAttributes_GetStruct(itemEntity, true) == null) {
+		TF2CustAttr_UseKeyValues(itemEntity, item.customAttributes);
+		restored = true;
 	}
 
 	// paint is a player choice rather than item state, so it is reapplied without counting
