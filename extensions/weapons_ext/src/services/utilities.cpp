@@ -21,9 +21,14 @@ bool (*respawnRoom)(CBaseEntity *,const Vector &,bool);
 void (*startLag)(void *,CBaseEntity *,void *);
 void (*finishLag)(void *,CBaseEntity *);
 void *lagManager;
-const char **conditionNames;
+using ConditionNameFn=const char *(*)(int);
+ConditionNameFn conditionNameFn;
 int conditionCount;
-int shared,wearables,objects,healers,healerCount,currentCommand,respawnOverride,lastDamage;
+using ObjectCountFn=int (*)(const CBaseEntity *);
+using ObjectAtFn=CBaseEntity *(*)(const CBaseEntity *, int);
+ObjectCountFn objectCountFn;
+ObjectAtFn objectAtFn;
+int shared,wearables,healers,healerCount,currentCommand,respawnOverride,lastDamage;
 int conditionData,conditionStride,conditionDuration,conditionProvider;
 int burnDuration,bleedList,bleedStride,bleedAttacker,bleedWeapon,bleedNext,bleedEnd,bleedDamage,bleedPermanent,bleedCustom,outer,alwaysValid;
 int takeHealthSlot,maxHealthSlot,switchSlot,shootSlot,isWeaponSlot,isWearableSlot,equipSlot,slotSlot,idSlot,clipSlot,canAttackSlot;
@@ -131,12 +136,20 @@ cell_t AlwaysValid(IPluginContext *ctx,const cell_t *p) {
     auto *entity=Wearable(ctx,p[1]); if(entity) Field<bool>(entity,alwaysValid)=p[2]!=0; return 0;
 }
 template<bool Wearables> cell_t VectorCount(IPluginContext *ctx,const cell_t *p) {
-    auto *entity=Entity(ctx,p[1],true); return entity ? Count(entity,Wearables ? wearables : objects) : 0;
+    auto *entity=Entity(ctx,p[1],true);
+    if (!entity) return 0;
+    if constexpr (Wearables) return Count(entity,wearables);
+    return objectCountFn(entity);
 }
 template<bool Wearables> cell_t VectorEntity(IPluginContext *ctx,const cell_t *p) {
     auto *entity=Entity(ctx,p[1],true); if(!entity) return -1;
-    void *element=Element(ctx,entity,Wearables ? wearables : objects,p[2],4);
-    return element ? HandleIndex(Field<uint32_t>(element,0)) : -1;
+    if constexpr (Wearables) {
+        void *element=Element(ctx,entity,wearables,p[2],4);
+        return element ? HandleIndex(Field<uint32_t>(element,0)) : -1;
+    }
+    if(p[2]<0||p[2]>=objectCountFn(entity))return -1;
+    auto *object=objectAtFn(entity,p[2]);
+    return object?Index(object):-1;
 }
 cell_t Healer(IPluginContext *ctx,const cell_t *p) {
     auto *entity=Entity(ctx,p[1],true); if(!entity) return -1;
@@ -180,7 +193,7 @@ cell_t ConditionCount(IPluginContext *,const cell_t *) { return conditionCount; 
 cell_t ConditionName(IPluginContext *ctx,const cell_t *p) {
     if(p[1]<0 || p[1]>=conditionCount) return ctx->ThrowNativeError("Invalid condition");
     if(p[3]<=0) return 0; size_t written=0;
-    ctx->StringToLocalUTF8(p[2],p[3],conditionNames[p[1]] ? conditionNames[p[1]] : "",&written); return written;
+    ctx->StringToLocalUTF8(p[2],p[3],conditionNameFn(p[1]),&written); return written;
 }
 template<bool Provider,bool Set> cell_t ConditionValue(IPluginContext *ctx,const cell_t *p) {
     auto *entity=Entity(ctx,p[1],true); if(!entity) return Provider ? -1 : 0;
@@ -228,6 +241,7 @@ cell_t MakeBleed(IPluginContext *ctx,const cell_t *p) {
     return -1;
 }
 template<bool Set> cell_t RespawnOverride(IPluginContext *ctx,const cell_t *p) {
+    if(!respawnOverride)return ctx->ThrowNativeError("Respawn override unavailable on this TF2 build");
     auto *entity=Entity(ctx,p[1],true); if(!entity) return 0;
     if(!Set) return sp_ftoc(Field<float>(entity,respawnOverride));
     int index=Index(entity);
@@ -245,6 +259,7 @@ cell_t FromShared(IPluginContext *ctx,const cell_t *p) {
     return client;
 }
 template<bool Start> cell_t LagComp(IPluginContext *ctx,const cell_t *p) {
+    if(!currentCommand)return ctx->ThrowNativeError("Explicit lag compensation unavailable on this TF2 build");
     auto *entity=Entity(ctx,p[1],true); if(!entity) return 0;
     if(Start) {
         void *command=Field<void *>(entity,currentCommand);
@@ -313,22 +328,35 @@ public:
         conditionData=SendOffset("CTFPlayer","m_ConditionData")-shared;
         if(conditionData<=0 && !Offset(config,"CTFPlayerShared::m_ConditionData",conditionData)) return false;
         healers=healerCount+12;
-        const char *addressKeys[]={"offsetof(CTFPlayer::m_aObjects)","offsetof(CTFPlayer::m_pCurrentCommand)","offsetof(CTFPlayer::m_flRespawnTimeOverride)"};
-        int *addressOffsets[]={&objects,&currentCommand,&respawnOverride};
-        for(int i=0;i<3;++i) {
+        void *countObjects=nullptr,*getObject=nullptr;
+        if(!config->GetMemSig("WeaponsPlayerObjectCount",&countObjects)||!countObjects||
+           !config->GetMemSig("WeaponsPlayerObjectAt",&getObject)||!getObject){
+            std::snprintf(error,length,"Missing named TF2 player-object API");return false;
+        }
+        objectCountFn=reinterpret_cast<ObjectCountFn>(countObjects);
+        objectAtFn=reinterpret_cast<ObjectAtFn>(getObject);
+        const char *addressKeys[]={"offsetof(CTFPlayer::m_pCurrentCommand)","offsetof(CTFPlayer::m_flRespawnTimeOverride)"};
+        int *addressOffsets[]={&currentCommand,&respawnOverride};
+        for(int i=0;i<2;++i) {
             void *address=nullptr;
             if(!config->GetAddress(addressKeys[i],&address) || !address || (*addressOffsets[i]=Field<int>(address,0))<=0 || *addressOffsets[i]>=65536) {
-                std::snprintf(error,length,"Utilities: invalid instruction-derived %s",addressKeys[i]); return false;
+                *addressOffsets[i]=0; g_pSM->LogMessage(myself,"Utilities: optional field unavailable on this TF2 build: %s",addressKeys[i]);
             }
         }
-        void *countAddress=nullptr,*namesAddress=nullptr;
-        if(!config->GetAddress("&TF_COND_LAST",&countAddress) || !countAddress
-            || (conditionCount=Field<int>(countAddress,0))<=0 || conditionCount>160
-            || !config->GetAddress("g_aConditionNames",&namesAddress) || !namesAddress
-            || !config->GetAddress("g_LagCompensationManager",&lagManager) || !lagManager) {
-            std::snprintf(error,length,"Utilities: invalid condition/lag compensation addresses"); return false;
+        void *namesFn=nullptr;
+        if(!config->GetMemSig("WeaponsConditionName",&namesFn)||!namesFn){
+            std::snprintf(error,length,"Missing named TF2 condition accessor");return false;
         }
-        conditionNames=static_cast<const char **>(namesAddress);
+        conditionNameFn=reinterpret_cast<ConditionNameFn>(namesFn);
+        // Valve's GetTFConditionName returns null outside the game's enum.
+        for(conditionCount=0;conditionCount<=160&&conditionNameFn(conditionCount);++conditionCount){}
+        if(conditionCount==0||conditionCount>160){
+            std::snprintf(error,length,"Unsupported TF2 condition count");return false;
+        }
+        if(currentCommand&&(!config->GetAddress("g_LagCompensationManager",&lagManager)||!lagManager)){
+            currentCommand=0;
+            g_pSM->LogMessage(myself,"Utilities: explicit lag compensation unavailable on this game build");
+        }
         const char *values=config->GetKeyValue("DOTDamageTypes"); if(!values) return false;
         for(char *end=nullptr;*values;values=end) {
             long value=std::strtol(values,&end,16); if(end==values) break; if(value) dot.push_back(int(value));

@@ -1,0 +1,58 @@
+"Games"
+{
+ "tf"
+ {
+  "Keys"
+  {
+   "RulePlatform"
+   {
+    "linux" "linux"
+    "windows" "windows"
+    "windows64" "windows"
+   }
+  }
+  "Signatures"
+  {
+   "CTFWrench::GetRepairAmount"
+   {
+    "library" "server"
+    "linux" "@_ZN9CTFWrench15GetRepairAmountEv"
+   }
+   "CTFPlayer::RemoveAmmo"
+   {
+    "library" "server"
+    "linux" "@_ZN9CTFPlayer10RemoveAmmoEii"
+   }
+   "CTFPlayer::AwardAchievement"
+   {
+    "library" "server"
+    "linux" "@_ZN9CTFPlayer16AwardAchievementEii"
+   }
+   "CBaseObject::Command_Repair"
+   {
+    "library" "server"
+    "linux" "@_ZN11CBaseObject14Command_RepairEP9CTFPlayerfffb"
+   }
+   "CBaseObject::CheckUpgradeOnHit"
+   {
+    "library" "server"
+    "linux" "@_ZN11CBaseObject17CheckUpgradeOnHitEP9CTFPlayer"
+   }
+   "CObjectSentrygun::StartUpgrading"
+   {
+    "library" "server"
+    "linux" "@_ZN16CObjectSentrygun14StartUpgradingEv"
+   }
+   "CPopulationManager::RemoveRespecFromPlayer"
+   {
+    "library" "server"
+    "linux" "@_ZN18CPopulationManager22RemoveRespecFromPlayerEP9CTFPlayer"
+   }
+   "CTFPlayer::ForceRespawn"
+   {
+    "library" "server"
+    "linux" "@_ZN9CTFPlayer12ForceRespawnEv"
+   }
+  }
+ }
+}

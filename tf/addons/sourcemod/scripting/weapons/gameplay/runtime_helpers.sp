@@ -54,7 +54,7 @@ int WeaponsProfiled_OnGiveNamedItemPost(int client, int itemDefinitionIndex, int
 	if (WeaponsGameplay_IsEnabled()) {
 		ShockCharge_StopTimer(client);
 		tf2_players[client].shockCharge = 30;
-		WeaponsAttrib_SetByName(entityIndex, "crit mod disabled hidden", 0.00);
+		KogasaSyncItemCrit(entityIndex, true);
 
 		char auth[32];
 		if (g_hFallingStompAllWeapons != null

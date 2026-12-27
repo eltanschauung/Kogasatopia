@@ -1,3 +1,5 @@
+#include "kogasa_weapon_rules.sp"
+
 bool g_WeaponsGameplayEnabled;
 
 bool WeaponsGameplay_IsEnabled()
@@ -96,6 +98,8 @@ void Weapons_ApplyEngineOverrides(int weapon)
 	{
 		return;
 	}
+
+	if (g_MethodRules) KogasaSyncItemCrit(weapon);
 
 	if (TF2CustAttr_GetInt(weapon, ATTR_HUNTING_REVOLVER, 0) != 0)
 	{
@@ -383,22 +387,25 @@ void WeaponsGameplay_OnPluginStart(GameData conf) {
 		AmmoPickups_Init();
 		KunaiNerf_Init();
 
-		// Create the patches
-		patch_RevertCozyCamper_FlinchNerf = MemoryPatch.CreateFromConf(conf, "CTFPlayer::ApplyPunchImpulseX_FakeFullyChargedCondition");
-		patch_AllowRandomCritOverride = MemoryPatch.CreateFromConf(conf, "CTFWeaponBaseMelee::CalcIsAttackCriticalHelper_AllowOverride");
-		patch_Wrangler_CustomShieldRepair = MemoryPatch.CreateFromConf(conf, "CObjectSentrygun::OnWrenchHit_CustomShieldRepair");
-		patch_Wrangler_CustomShieldShellRefill = MemoryPatch.CreateFromConf(conf, "CObjectSentrygun::OnWrenchHit_CustomShieldShellRefill");
-		patch_Wrangler_CustomShieldRocketRefill = MemoryPatch.CreateFromConf(conf, "CObjectSentrygun::OnWrenchHit_CustomShieldRocketRefill");
-		patch_Wrangler_CustomShieldDamageTaken = MemoryPatch.CreateFromConf(conf, "CObjectSentrygun::OnTakeDamage_CustomShieldDamageTaken");
-		patch_Wrangler_RescueRanger_CustomShieldRepair = MemoryPatch.CreateFromConf(conf, "CTFProjectile_Arrow::BuildingHealingArrow_CustomShieldRepair");
+		if (!KogasaBindMethods(conf))
+		{
+			// Create the patches
+			patch_RevertCozyCamper_FlinchNerf = MemoryPatch.CreateFromConf(conf, "CTFPlayer::ApplyPunchImpulseX_FakeFullyChargedCondition");
+			patch_AllowRandomCritOverride = MemoryPatch.CreateFromConf(conf, "CTFWeaponBaseMelee::CalcIsAttackCriticalHelper_AllowOverride");
+			patch_Wrangler_CustomShieldRepair = MemoryPatch.CreateFromConf(conf, "CObjectSentrygun::OnWrenchHit_CustomShieldRepair");
+			patch_Wrangler_CustomShieldShellRefill = MemoryPatch.CreateFromConf(conf, "CObjectSentrygun::OnWrenchHit_CustomShieldShellRefill");
+			patch_Wrangler_CustomShieldRocketRefill = MemoryPatch.CreateFromConf(conf, "CObjectSentrygun::OnWrenchHit_CustomShieldRocketRefill");
+			patch_Wrangler_CustomShieldDamageTaken = MemoryPatch.CreateFromConf(conf, "CObjectSentrygun::OnTakeDamage_CustomShieldDamageTaken");
+			patch_Wrangler_RescueRanger_CustomShieldRepair = MemoryPatch.CreateFromConf(conf, "CTFProjectile_Arrow::BuildingHealingArrow_CustomShieldRepair");
 
-		if (!ValidateAndNullCheck(patch_RevertCozyCamper_FlinchNerf)) SetFailState("Failed to create patch_RevertCozyCamper_FlinchNerf");
-		if (!ValidateAndNullCheck(patch_AllowRandomCritOverride)) SetFailState("Failed to create patch_AllowRandomCritOverride");
-		if (!ValidateAndNullCheck(patch_Wrangler_CustomShieldRepair)) SetFailState("Failed to create patch_Wrangler_CustomShieldRepair");
-		if (!ValidateAndNullCheck(patch_Wrangler_CustomShieldShellRefill)) SetFailState("Failed to create patch_Wrangler_CustomShieldShellRefill");
-		if (!ValidateAndNullCheck(patch_Wrangler_CustomShieldRocketRefill)) SetFailState("Failed to create patch_Wrangler_CustomShieldRocketRefill");
-		if (!ValidateAndNullCheck(patch_Wrangler_CustomShieldDamageTaken)) SetFailState("Failed to create patch_Wrangler_CustomShieldDamageTaken");
-		if (!ValidateAndNullCheck(patch_Wrangler_RescueRanger_CustomShieldRepair)) SetFailState("Failed to create patch_Wrangler_RescueRanger_CustomShieldRepair");
+			if (!ValidateAndNullCheck(patch_RevertCozyCamper_FlinchNerf)) SetFailState("Failed to create patch_RevertCozyCamper_FlinchNerf");
+			if (!ValidateAndNullCheck(patch_AllowRandomCritOverride)) SetFailState("Failed to create patch_AllowRandomCritOverride");
+			if (!ValidateAndNullCheck(patch_Wrangler_CustomShieldRepair)) SetFailState("Failed to create patch_Wrangler_CustomShieldRepair");
+			if (!ValidateAndNullCheck(patch_Wrangler_CustomShieldShellRefill)) SetFailState("Failed to create patch_Wrangler_CustomShieldShellRefill");
+			if (!ValidateAndNullCheck(patch_Wrangler_CustomShieldRocketRefill)) SetFailState("Failed to create patch_Wrangler_CustomShieldRocketRefill");
+			if (!ValidateAndNullCheck(patch_Wrangler_CustomShieldDamageTaken)) SetFailState("Failed to create patch_Wrangler_CustomShieldDamageTaken");
+			if (!ValidateAndNullCheck(patch_Wrangler_RescueRanger_CustomShieldRepair)) SetFailState("Failed to create patch_Wrangler_RescueRanger_CustomShieldRepair");
+		}
 
 		WeaponsGameplay_SetPatchesEnabled(WeaponsGameplay_IsEnabled());
 
@@ -484,6 +491,7 @@ void WeaponsGameplay_OnMapEnd()
 
 void WeaponsGameplay_OnPluginEnd()
 {
+	KogasaCleanupCrits();
 	AmmoPickups_Shutdown();
 	KunaiNerf_Shutdown();
 	Plasma_ClearAll();
@@ -528,6 +536,7 @@ void WeaponsGameplay_OnClientDisconnect(int client)
 }
 
 void WeaponsGameplay_OnEntityCreated(int entity, const char[] class) {
+	if (StrEqual(class,"obj_sentrygun")) KogasaAttachSentry(entity);
 	if (!WeaponsGameplay_IsEntityIndex(entity) || !WeaponsGameplay_IsEnabled()) return;
 
 	if (entity > 0 && entity < MAX_TRACKED_ENTITIES)

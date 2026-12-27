@@ -81,10 +81,12 @@ public Action TF2_CalcIsAttackCritical(int client, int weapon, char[] weaponname
 		return Plugin_Changed;
 	}
 
-	if (TF2CustAttr_GetInt(weapon, ATTR_RANDOM_CRITS_OVERRIDE, 0) != 0)
+	int randomCritOverride = TF2CustAttr_GetInt(weapon, ATTR_RANDOM_CRITS_OVERRIDE, 0);
+	if (g_MethodRules) KogasaSyncItemCrit(weapon, false, randomCritOverride);
+	if (randomCritOverride != 0)
 	{
 		g_bCalculatingRandomCritOverride = true;
-		result = view_as<bool>(SDKCall(g_SDKCalcIsAttackCriticalHelper, weapon));
+		result = KogasaRollOverride(client, weapon);
 		g_bCalculatingRandomCritOverride = false;
 		return Plugin_Changed;
 	}

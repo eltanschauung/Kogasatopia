@@ -3,6 +3,7 @@
 // Weapons binds this as the sole GetLoadoutItem owner. Configuration and
 // inventory reconciliation stay in SourcePawn; frequent decisions stay native.
 #include "smsdk_ext.h"
+#include <steam/steamclientpublic.h>
 #include "modules.h"
 #include "policy.h"
 #include "loadout_cache.h"
@@ -35,7 +36,9 @@ using GetIndex = int (*)(const void *);
 static GetManager g_GetManager;
 static GetItem g_GetSelected, g_GetBase;
 static GetIndex g_GetIndex;
-static int g_InventoryOffset, g_QualityOffset, g_InitializedOffset;
+using InventoryForSteamID = void *(*)(void *, const CSteamID &);
+static InventoryForSteamID g_InventoryForSteamID;
+static int g_QualityOffset, g_InitializedOffset;
 static std::unique_ptr<std::array<Definition, kDefinitions>> g_Policy, g_Staging;
 static std::array<Transaction, SM_MAXPLAYERS + 1> g_Transactions;
 static unsigned g_Checks, g_ComboScans, g_Denials, g_Generation;
@@ -127,8 +130,9 @@ static cell_t EndInventory(IPluginContext *, const cell_t *params) {
         g_Transactions[params[1]].End();
     return 0;
 }
-static Reason EvaluatePlayer(void *entity, int client, int playerClass, int slot, void *&replacement) {
+static Reason EvaluatePlayer(void *entity, int client, int playerClass, int slot, void *&replacement, bool *unavailable = nullptr) {
     replacement = nullptr;
+    if (unavailable) *unavailable = false;
     if (!g_Ready) return Allowed;
     if (client <= 0 || client > playerhelpers->GetMaxClients()
         || playerClass < 1 || playerClass > 9 || slot < 0 || slot > 18)
@@ -138,7 +142,30 @@ static Reason EvaluatePlayer(void *entity, int client, int playerClass, int slot
     void *manager = g_GetManager();
     if (!entity || !manager) return Allowed;
     ++g_Checks;
-    void *inventory = static_cast<char *>(entity) + g_InventoryOffset;
+    // Ask TF2's inventory manager for this authenticated player's inventory.
+    // No pointer arithmetic or binary layout assumptions are involved.
+    const uint64_t account = player->GetSteamId64(true);
+    void *inventory = account ? g_InventoryForSteamID(manager,CSteamID(account)) : nullptr;
+    if (!inventory) {
+        // Server-created bots have no Steam backpack. Verify the game's own
+        // effective item before treating the bot as having a stock inventory.
+        // Unauthenticated humans cannot enter this path.
+        if (player->IsFakeClient()) {
+            const auto stockSlot = [&](int checkSlot) {
+                void *actual = g_LoadoutHook.unsafe_call<void *>(entity, playerClass, checkSlot, false);
+                if (!actual || !Initialized(actual)) return true;
+                void *base = g_GetBase(manager, playerClass, checkSlot);
+                return Initialized(base) && Quality(actual) == 0 && g_GetIndex(actual) == g_GetIndex(base);
+            };
+            const bool stock = (playerClass == 4 && slot <= 2)
+                ? stockSlot(0) && stockSlot(1) && stockSlot(2) : stockSlot(slot);
+            if (stock) return Allowed;
+        }
+        if (unavailable) *unavailable = true;
+        replacement = g_GetBase(manager,playerClass,slot);
+        ++g_Denials;
+        return ItemDenied;
+    }
     Reason reason = Allowed;
     if (playerClass == 4 && slot <= 2 && Forbidden(inventory, client, playerClass))
         reason = Decide(true, false, 0, true);
@@ -234,7 +261,9 @@ static void *GetLoadoutItem(void *entity, int playerClass, int slot, bool report
     int client = gamehelpers->EntityToBCompatRef(static_cast<CBaseEntity *>(entity));
     if (client <= 0 || client > playerhelpers->GetMaxClients()) return result;
     void *replacement;
-    Reason reason = EvaluatePlayer(entity, client, playerClass, slot, replacement);
+    bool inventoryUnavailable = false;
+    Reason reason = EvaluatePlayer(entity, client, playerClass, slot, replacement, &inventoryUnavailable);
+    if (inventoryUnavailable) return replacement;
     if (reason != Allowed) {
         result = replacement;
         if (reportWhitelist && g_Notice && g_Notice->IsRunnable()) {
@@ -342,29 +371,15 @@ bool WhitelistPolicy::SDK_OnLoad(char *error, size_t length, bool) {
     char configError[256];
     if (!gameconfs->LoadGameConfigFile(WEAPONS_GAMECONFIG_NAME, &g_Config, configError, sizeof(configError)))
         return fail("Could not load weapons.games gamedata");
-    void *managerFn, *selectedFn, *baseFn, *indexFn, *loadoutFn, *guardFn;
-    if (!g_Config->GetMemSig("TFInventoryManager", &managerFn) || !managerFn
-        || !g_Config->GetMemSig("GetItemInLoadout", &selectedFn) || !selectedFn
-        || !g_Config->GetMemSig("GetBaseItemForClass", &baseFn) || !baseFn
-        || !g_Config->GetMemSig("GetItemDefIndex", &indexFn) || !indexFn
-        || !g_Config->GetMemSig("GetLoadoutItem", &loadoutFn) || !loadoutFn
-        || !g_Config->GetMemSig("InventoryOffsetGuard", &guardFn) || !guardFn
-        || !g_Config->GetOffset("Inventory", &g_InventoryOffset))
-        return fail("Missing whitelist engine binding; update gamedata");
-    const uintptr_t guard = reinterpret_cast<uintptr_t>(guardFn);
-    const uintptr_t loadout = reinterpret_cast<uintptr_t>(loadoutFn);
-    if (guard < loadout || guard - loadout > 1024)
-        return fail("Inventory guard is outside GetLoadoutItem; unsupported TF2 build");
-    int displacement, callDisplacement, inventoryPosition, callPosition;
-    if (!g_Config->GetOffset("GuardInventoryDisplacement", &inventoryPosition)
-        || !g_Config->GetOffset("GuardCallDisplacement", &callPosition)
-        || inventoryPosition < 0 || inventoryPosition > 16 || callPosition < 0 || callPosition > 32)
-        return fail("Missing or invalid inventory guard operand offsets");
-    std::memcpy(&displacement, static_cast<char *>(guardFn) + inventoryPosition, 4);
-    std::memcpy(&callDisplacement, static_cast<char *>(guardFn) + callPosition, 4);
-    if (displacement != g_InventoryOffset
-        || guard + callPosition + 4 + callDisplacement != reinterpret_cast<uintptr_t>(selectedFn))
-        return fail("Inventory offset/call ABI guard failed; update gamedata");
+    void *managerFn, *selectedFn, *baseFn, *indexFn, *loadoutFn, *inventoryFn;
+    if (!g_Config->GetMemSig("TFInventoryManager",&managerFn) || !managerFn
+        || !g_Config->GetMemSig("GetItemInLoadout",&selectedFn) || !selectedFn
+        || !g_Config->GetMemSig("GetBaseItemForClass",&baseFn) || !baseFn
+        || !g_Config->GetMemSig("GetItemDefIndex",&indexFn) || !indexFn
+        || !g_Config->GetMemSig("GetLoadoutItem",&loadoutFn) || !loadoutFn
+        || !g_Config->GetMemSig("GetInventoryForPlayer",&inventoryFn) || !inventoryFn)
+        return fail("Missing named TF2 inventory API; refusing to activate custom loadouts");
+    g_InventoryForSteamID = reinterpret_cast<InventoryForSteamID>(inventoryFn);
     sm_sendprop_info_t item, quality, initialized;
     if (!gamehelpers->FindSendPropInfo("CEconEntity", "m_Item", &item)
         || !gamehelpers->FindSendPropInfo("CEconEntity", "m_iEntityQuality", &quality)

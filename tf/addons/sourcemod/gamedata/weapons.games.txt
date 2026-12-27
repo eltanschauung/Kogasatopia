@@ -220,7 +220,7 @@
             "IsFixedWeaponSpreadEnabled"
             {
                 "library" "server"
-                "linux" "\x55\x89\xE5\x56\x53\x83\xEC\x1C\xA1\x2A\x2A\x2A\x2A\x8B\x5D\x08\x8B\x70\x30\xFF\x35\x2A\x2A\x2A\x2A"
+                "linux" "@_Z26IsFixedWeaponSpreadEnabledP13CTFWeaponBase"
             }
             "CEconItemSchema::GetItemDefinition"
             {
@@ -451,6 +451,31 @@
                 "library" "server"
                 "linux" "@_ZN9CTFPlayer18OnTakeDamage_AliveERK15CTakeDamageInfo"
                 "windows" "\x55\x8B\xEC\x81\xEC\x2A\x01\x00\x00\x56\x57\x8B\xF9\x8B\x0D\x2A\x2A\x2A\x2A\x89\x7D\x2A"
+            }
+            "WeaponsPlayerObjectCount"
+            {
+                "library" "server"
+                "linux" "@_ZNK9CTFPlayer14GetObjectCountEv"
+            }
+            "WeaponsPlayerObjectAt"
+            {
+                "library" "server"
+                "linux" "@_ZNK9CTFPlayer9GetObjectEi"
+            }
+            "WeaponsConditionName"
+            {
+                "library" "server"
+                "linux" "@_Z18GetTFConditionName7ETFCond"
+            }
+            "ValveFixedSpreadWideLarge"
+            {
+                "library" "server"
+                "linux" "@g_vecFixedWpnSpreadPelletsWideLarge"
+            }
+            "GetInventoryForPlayer"
+            {
+                "library" "server"
+                "linux" "@_ZN19CTFInventoryManager21GetInventoryForPlayerERK8CSteamID"
             }
             "TFInventoryManager"
             {

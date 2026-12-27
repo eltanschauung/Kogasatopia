@@ -179,12 +179,19 @@ bool TF2SpreadPatterns::SDK_OnLoad(char *error, size_t maxlen, bool late)
 
 	if (!SetupGameConfig(error, maxlen)
 		|| !SetupSendProps(error, maxlen)
-		|| !SetupFunctions(error, maxlen)
-		|| !SetupSpreadTable(error, maxlen)
-		|| !SetupDetours(error, maxlen))
-	{
+		|| !SetupFunctions(error, maxlen))
 		return false;
+
+	// The circular override is optional. On an unsupported game build
+	// leave Valve's spread untouched while the other services initialize.
+	char reason[256] = {};
+	if (!SetupSpreadTable(reason, sizeof(reason))) {
+		m_fixedSpreadTable = nullptr;
+		m_swapDepth = 0;
+		g_pSM->LogMessage(myself, "Circular-15 override unavailable; using stock TF2 spread: %s", reason);
 	}
+	if (!SetupDetours(error, maxlen))
+		return false;
 
 	sharesys->AddNatives(myself, g_Natives);
 
@@ -262,7 +269,8 @@ cell_t TF2SpreadPatterns::Native_SetPattern(IPluginContext *context, const cell_
 		return context->ThrowNativeError("Spread pattern %d is invalid.", requestedPattern);
 	}
 
-	const SpreadPattern pattern = static_cast<SpreadPattern>(requestedPattern);
+	SpreadPattern pattern = static_cast<SpreadPattern>(requestedPattern);
+	if (pattern == SpreadPattern::Circular15 && !m_fixedSpreadTable) pattern = SpreadPattern::Default;
 	m_patterns[entity] = pattern;
 	m_patternWeaponRefs[entity] = pattern == SpreadPattern::Default
 		? 0
@@ -327,7 +335,7 @@ cell_t TF2SpreadPatterns::Native_SetPunchAngle(IPluginContext *context, const ce
 
 bool TF2SpreadPatterns::ShouldUseCircular15(CBaseEntity *weapon)
 {
-	return GetPattern(weapon) == SpreadPattern::Circular15;
+	return m_fixedSpreadTable && GetPattern(weapon) == SpreadPattern::Circular15;
 }
 
 bool TF2SpreadPatterns::ShouldUseWideHorizontal20(CBaseEntity *weapon)
@@ -468,6 +476,7 @@ float TF2SpreadPatterns::GetTimeSinceLastFire(CBaseEntity *weapon) const
 
 void TF2SpreadPatterns::BeginCircular15()
 {
+	if (!m_fixedSpreadTable) return;
 	if (m_swapDepth++ == 0)
 	{
 		std::memcpy(m_fixedSpreadTable, kCircular15, sizeof(kCircular15));
@@ -584,6 +593,23 @@ bool TF2SpreadPatterns::SetupFunctions(char *error, size_t maxlen)
 
 bool TF2SpreadPatterns::SetupSpreadTable(char *error, size_t maxlen)
 {
+    // This is a writable Vector array declared by the Valve TF2 SDK.
+    // Require its named object and all 15 expected stock entries. No game
+    // instruction address is used for this lookup.
+    void *declared = nullptr;
+    if (m_gameConf->GetMemSig("ValveFixedSpreadWideLarge", &declared) && declared) {
+        static const Vector stock[] = {Vector( 0.f, 0.f, 0.f ),Vector( -0.5f, 0.f, 0.f ),Vector( -1.f, 0.f, 0.f ),Vector( 0.5f, 0.f, 0.f ),Vector( 1.f, 0.f, 0.f ),Vector( 0.f, 0.5f, 0.f ),Vector( -0.5f, 0.5f, 0.f ),Vector( -1.f, 0.5f, 0.f ),Vector( 0.5f, 0.5f, 0.f ),Vector( 1.f, 0.5f, 0.f ),Vector( 0.f, -0.5f, 0.f ),Vector( -0.5f, -0.5f, 0.f ),Vector( -1.f, -0.5f, 0.f ),Vector( 0.5f, -0.5f, 0.f ),Vector( 1.f, -0.5f, 0.f )};
+        static_assert(sizeof(stock) == sizeof(m_stockPattern), "Valve stock spread width differs");
+        if (std::memcmp(declared, stock, sizeof(stock)) != 0) {
+            g_pSM->Format(error,maxlen,"Named stock pattern differs from the Valve SDK");
+            return false;
+        }
+        m_fixedSpreadTable = static_cast<Vector *>(declared);
+        std::memcpy(m_stockPattern, stock, sizeof(stock));
+        g_pSM->LogMessage(myself,"Verified Valve named stock spread data (15 entries)");
+        return true;
+    }
+
 	void *reference = nullptr;
 	if (!m_gameConf->GetMemSig("FixedSpreadWideLargeReference", &reference) || !reference)
 	{
