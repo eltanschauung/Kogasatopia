@@ -134,6 +134,7 @@ void SpecQueue_Init() {
     RegConsoleCmd("sm_remove", SpecQueue_Cmd_Spectate, "Move yourself to spectator.");
     RegConsoleCmd("sm_afk", SpecQueue_Cmd_Spectate, "Move yourself to spectator.");
     RegConsoleCmd("sm_stuckspec", SpecQueue_Cmd_StuckSpec, "Retry automatic team selection from spectator.");
+    RegConsoleCmd("sm_stuck", SpecQueue_Cmd_StuckSpec, "Retry automatic team selection from spectator.");
     RegConsoleCmd("sm_autoteam", SpecQueue_Cmd_StuckSpec, "Retry automatic team selection from spectator.");
     RegConsoleCmd("sm_spec", SpecQueue_Cmd_Spectate, "Move yourself to spectator.");
     RegAdminCmd("sm_stopqueue", SpecQueue_Cmd_StopQueue, ADMFLAG_GENERIC, "Suspend the spectator queue until population reaches the resume limit.");
