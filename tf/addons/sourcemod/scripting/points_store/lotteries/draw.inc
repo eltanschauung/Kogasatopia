@@ -15,7 +15,7 @@ public Action Command_DoLottery(int client, int args)
 
     if (g_LotteryCallTimer != null || g_LotteryCallSelectionPending)
     {
-        // The cron caller must not announce or replace a silent empty retry.
+        // The cron caller must not announce or replace a scheduled retry.
         if (client > 0)
         {
             ReplyToCommand(client, "[Lotto] A lottery draw is already scheduled.");
@@ -291,13 +291,19 @@ public void SQL_OnLotteryDrawStatsLoaded(Database db, DBResultSet results, const
         prizePool = results.FetchInt(1);
     }
 
-    if (ticketCount <= 0 || prizePool <= 0)
+    if (ticketCount < 2 || prizePool <= 0)
     {
         g_LotteryDrawInProgress = false;
-        // Keep this lottery open without another call, announcement or reroll.
-        // Special restrictions belong only to the original final-minute call.
+        // Keep the lottery and any ticket; only the final-minute restrictions expire.
         ResetLotteryCallState(GetTime() + LOTTO_EMPTY_RETRY_SECONDS);
         ResumePendingLotteryCall();
+        if (ticketCount == 1 && prizePool > 0)
+        {
+            char colorTag[BP_CURRENCY_COLOR_MAX + 2];
+            GetCurrencyColorTag(colorTag, sizeof(colorTag));
+            CPrintToChatAll("%s[Lotto]{default} Only one client had a lottery ticket; next lottery is in {gold}%d minutes!{default} Prize pool: %s%d",
+                colorTag, LOTTO_EMPTY_RETRY_SECONDS / 60, colorTag, prizePool);
+        }
         return;
     }
 

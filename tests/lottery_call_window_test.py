@@ -30,12 +30,12 @@ def schedule_current(deadline, now, special_lottery=False):
     assert re.fullmatch(r'[a-z0-9_ <>=+()\-]+', expression)
     return eval(expression, {'__builtins__': {}}, {'deadline': deadline, 'now': now})
 
-def empty_draw_body():
-    return DRAW.split('if (ticketCount <= 0 || prizePool <= 0)',1)[1].split('DataPack winnerPack',1)[0]
+def retry_body():
+    return DRAW.split('if (ticketCount < 2 || prizePool <= 0)',1)[1].split('DataPack winnerPack',1)[0]
 
 def persist_sql(deadline):
     body = STATE.split('void PersistLotteryCallState()',1)[1].split('void ResetLotteryCallState(',1)[0]
-    return re.search(r'"(UPDATE [^"\n]+)"',body)[1] % ('lotto',0,0,0,deadline,1)
+    return re.search(r'"(UPDATE [^"\n]+)"',body)[1] % ('lotto',0,0,0,deadline,0,1)
 
 class LotteryWindowTests(unittest.TestCase):
     def test_only_final_minute_is_valid(self):
@@ -53,14 +53,14 @@ class LotteryWindowTests(unittest.TestCase):
         self.assertIn('ResumePendingLotteryCall();',body)
 
     def test_no_ticket_draw_clears_special_mode(self):
-        body = empty_draw_body()
+        body = retry_body()
         self.assertIn('ResetLotteryCallState(GetTime() + LOTTO_EMPTY_RETRY_SECONDS);',body)
         reset = STATE.split('void ResetLotteryCallState(',1)[1].split('void ResumePendingLotteryCall()',1)[0]
         for required in ['g_CurrentLotteryEqual = false;', 'g_CurrentLotterySuper = false;', 'g_CurrentLotteryEqualTicketValue = 0;', 'g_LotteryCallDeadline = nextDeadline;', 'PersistLotteryCallState();']:
             self.assertIn(required,reset)
 
     def test_empty_draw_silently_retries_in_five_minutes(self):
-        body = empty_draw_body()
+        body = retry_body().split('if (ticketCount == 1 && prizePool > 0)',1)[0]
         self.assertEqual(EMPTY_RETRY_SECONDS,300)
         self.assertIn('g_LotteryDrawInProgress = false;',body)
         self.assertIn('ResumePendingLotteryCall();',body)
@@ -69,19 +69,28 @@ class LotteryWindowTests(unittest.TestCase):
         self.assertIn('StartLotteryDraw(requesterUserId, lotteryId);',callback)
         self.assertNotRegex(callback,r'CPrint|GetRandom|Command_DoLottery')
 
-    def test_repeated_empty_draws_keep_same_lottery_and_deadline(self):
+    def test_only_single_ticket_retry_announces_existing_pool(self):
+        message = retry_body().split('if (ticketCount == 1 && prizePool > 0)',1)[1]
+        self.assertIn('CPrintToChatAll("%s[Lotto]', message)
+        self.assertIn('Prize pool: %s%d', message)
+        self.assertIn('LOTTO_EMPTY_RETRY_SECONDS / 60, colorTag, prizePool', message)
+        self.assertNotRegex(retry_body(), r'PickLotteryWinner|Refund|DELETE|StartNewLottery')
+
+    def test_repeated_retries_keep_same_lottery_and_ticket(self):
         db=sqlite3.connect(':memory:')
-        db.executescript('CREATE TABLE lotto (id INT, super_lottery INT, equal_lottery INT, equal_ticket_value INT, call_deadline INT, finished INT); INSERT INTO lotto VALUES (1,0,1,340,0,0); CREATE TABLE tickets(value INT); CREATE TABLE balances(value INT); INSERT INTO balances VALUES (50);')
-        expression = re.search(r'ResetLotteryCallState\((.+)\);',empty_draw_body())[1]
+        db.executescript('CREATE TABLE lotto (id INT, super_lottery INT, equal_lottery INT, equal_ticket_value INT, call_deadline INT, max_ticket_value INT, finished INT); INSERT INTO lotto VALUES (1,0,1,340,0,0,0); CREATE TABLE tickets(value INT); CREATE TABLE balances(value INT); INSERT INTO balances VALUES (50);')
+        expression = re.search(r'ResetLotteryCallState\((.+)\);',retry_body())[1]
         expression = expression.replace('GetTime()', 'now').replace('LOTTO_EMPTY_RETRY_SECONDS', str(EMPTY_RETRY_SECONDS))
         self.assertRegex(expression,r'^now \+ 300$')
         now=1000
-        for _ in range(4):
+        for attempt in range(4):
+            if attempt == 1:
+                db.execute('INSERT INTO tickets VALUES (125)')
             deadline=eval(expression,{'__builtins__': {}},{'now':now})
             db.execute(persist_sql(deadline))
             self.assertEqual(deadline-now,300)
-            self.assertEqual(db.execute('SELECT * FROM lotto').fetchone(),(1,0,0,0,deadline,0))
-            self.assertEqual(db.execute('SELECT COUNT(*) FROM tickets').fetchone(),(0,))
+            self.assertEqual(db.execute('SELECT * FROM lotto').fetchone(),(1,0,0,0,deadline,0,0))
+            self.assertEqual(db.execute('SELECT value FROM tickets').fetchall(), [(125,)] if attempt else [])
             self.assertEqual(db.execute('SELECT value FROM balances').fetchone(),(50,))
             now=deadline
         db.close()
@@ -102,7 +111,7 @@ class LotteryWindowTests(unittest.TestCase):
         self.assertNotRegex(resume,r'CPrint|GetRandom|Command_DoLottery')
 
     def test_scheduled_cron_calls_are_silent_and_cannot_reroll(self):
-        for condition,following in [('g_LotteryCallTimer != null','if (g_LotteryDrawInProgress)'),('g_LotteryDrawInProgress','if (g_LotteryCallDeadline')]:
+        for condition,following in [('g_LotteryCallTimer != null || g_LotteryCallSelectionPending','if (g_LotteryDrawInProgress)'),('g_LotteryDrawInProgress','if (g_LotteryCallDeadline')]:
             body = DRAW.split(f'if ({condition})',1)[1].split(following,1)[0]
             self.assertRegex(body,r'if \(client > 0\)\s*\{\s*ReplyToCommand')
             self.assertIn('return Plugin_Handled;',body)
@@ -110,17 +119,17 @@ class LotteryWindowTests(unittest.TestCase):
 
     def test_reload_cleanup_keeps_all_tickets_and_balances(self):
         db=sqlite3.connect(':memory:')
-        db.executescript('CREATE TABLE lotto (id INT, super_lottery INT, equal_lottery INT, equal_ticket_value INT, call_deadline INT, finished INT); INSERT INTO lotto VALUES (1,0,1,340,0,0); CREATE TABLE tickets(value INT); INSERT INTO tickets VALUES (700); CREATE TABLE balances(value INT); INSERT INTO balances VALUES (50);')
+        db.executescript('CREATE TABLE lotto (id INT, super_lottery INT, equal_lottery INT, equal_ticket_value INT, call_deadline INT, max_ticket_value INT, finished INT); INSERT INTO lotto VALUES (1,0,1,340,0,0,0); CREATE TABLE tickets(value INT); INSERT INTO tickets VALUES (700); CREATE TABLE balances(value INT); INSERT INTO balances VALUES (50);')
         db.execute(persist_sql(0))
         self.assertEqual(db.execute('SELECT equal_lottery,equal_ticket_value,call_deadline FROM lotto').fetchone(), (0,0,0))
         self.assertEqual(db.execute('SELECT value FROM tickets').fetchone(), (700,))
         self.assertEqual(db.execute('SELECT value FROM balances').fetchone(), (50,))
 
-    def test_bets_use_required_value_before_validation_and_spending(self):
+    def test_low_equal_bets_are_rejected_before_adjustment(self):
         body = PURCHASE.split('void AttemptLotteryTicketPurchase(',1)[1]
-        self.assertLess(body.index('amount = GetLotteryEqualTicketValue();'),body.index('if (amount <= 0)'))
-        self.assertNotIn('amount < GetLotteryEqualTicketValue()',body)
-        self.assertNotIn('Equal Lottery tickets must have',body)
+        check = body.split('int requiredValue = GetLotteryEqualTicketValue();',1)[1].split('amount = requiredValue;',1)[0]
+        self.assertRegex(check, r'if \(amount < requiredValue\)\s*\{[^}]*CPrintToChat')
+        self.assertIn('return;', check)
 
     def test_one_minute_warning_and_absolute_map_deadline(self):
         self.assertIn('int callDelay = LOTTO_CALL_WARNING_SECONDS;',DRAW)
