@@ -122,6 +122,7 @@ void WhaleScramble_OnPluginStart()
     RegConsoleCmd("sm_whalescramble", Command_Scramble);
     RegConsoleCmd("sm_surrender", Command_SurrenderRound);
     RegConsoleCmd("sm_itsover", Command_SurrenderRound);
+    RegAdminCmd("sm_round_reset", Command_KothReset, ADMFLAG_KICK, "Reset KOTH clocks and neutralize the hill.");
     RegAdminCmd("sm_forcescramble", Command_WhaleScramble, ADMFLAG_GENERIC, "Immediately perform a whale scramble.");
     RegAdminCmd("sm_forcewhalescramble", Command_WhaleScramble, ADMFLAG_GENERIC, "Immediately perform a whale scramble.");
     RegAdminCmd("sm_whalebalance", Command_WhaleBalance, ADMFLAG_GENERIC, "Balance by WhaleTracker rank; red/blu swaps the opposing team's highest-ranked eligible player for the favored team's lowest-ranked or unranked eligible player.");
@@ -636,6 +637,82 @@ static void CheckKothNoCapAutoScramble()
     {
         LogWhale("KOTH auto scramble armed: reason=%s.", reason);
     }
+}
+
+static Handle forceAreaOwner;
+
+static bool PrepareAreaReset()
+{
+    if (forceAreaOwner != null) return true;
+    GameData data = new GameData("koth_reset");
+    if (data == null) return false;
+    StartPrepSDKCall(SDKCall_Entity);
+    bool found = PrepSDKCall_SetFromConf(data, SDKConf_Signature, "CTriggerAreaCapture::ForceOwner");
+    delete data;
+    PrepSDKCall_AddParameter(SDKType_PlainOldData, SDKPass_Plain);
+    forceAreaOwner = EndPrepSDKCall();
+    return found && forceAreaOwner != null;
+}
+
+static bool ResetHillClock(int timer, int seconds)
+{
+    if (!AcceptEntityInput(timer, "Pause")) return false;
+    SetVariantInt(seconds);
+    return AcceptEntityInput(timer, "SetTime");
+}
+
+public Action Command_KothReset(int client, int args)
+{
+    if (!IsCurrentKothGamemode() || GameRules_GetRoundState() != RoundState_RoundRunning
+        || GameRules_GetProp("m_bInWaitingForPlayers"))
+    {
+        ReplyToCommand(client, "[WhaleScramble] Requires an active KOTH round.");
+        return Plugin_Handled;
+    }
+
+    int logic = FindEntityByClassname(-1, "tf_logic_koth");
+    int point = FindEntityByClassname(-1, "team_control_point");
+    int red = GameRules_GetPropEnt("m_hRedKothTimer");
+    int blue = GameRules_GetPropEnt("m_hBlueKothTimer");
+    if (logic == -1 || point == -1 || FindEntityByClassname(point, "team_control_point") != -1
+        || red <= MaxClients || blue <= MaxClients || red == blue)
+    {
+        ReplyToCommand(client, "[WhaleScramble] Expected one hill and two KOTH timers.");
+        return Plugin_Handled;
+    }
+
+    int seconds = g_cvAutoAddTime.IntValue;
+    if (seconds <= 0) seconds = GetEntProp(logic, Prop_Data, "m_nTimerInitialLength");
+    char name[256], target[256];
+    GetEntPropString(point, Prop_Data, "m_iName", name, sizeof(name));
+    int area = -1;
+    while ((area = FindEntityByClassname(area, "trigger_capture_area")) != -1)
+    {
+        GetEntPropString(area, Prop_Data, "m_iszCapPointName", target, sizeof(target));
+        if (name[0] && StrEqual(name, target, false)) break;
+    }
+    if (seconds <= 0 || area == -1 || !PrepareAreaReset())
+    {
+        ReplyToCommand(client, "[WhaleScramble] Cannot safely reset this hill.");
+        return Plugin_Handled;
+    }
+
+    // Break any capture and update both the trigger and the objective HUD without scoring.
+    SDKCall(forceAreaOwner, area, 0);
+    if (GetEntProp(point, Prop_Send, "m_iTeamNum") != 0
+        || !ResetHillClock(red, seconds) || !ResetHillClock(blue, seconds))
+    {
+        ReplyToCommand(client, "[WhaleScramble] KOTH reset incomplete. Check point and timers.");
+        return Plugin_Handled;
+    }
+    ResetKothTimerProgress();
+    g_bKothRedCapped = false;
+    g_bKothBluCapped = false;
+    g_iRoundCaptureCount = 0;
+    g_iRoundStartTimestamp = GetTime();
+    LogAction(client, -1, "%L reset the KOTH hill and both clocks to %d seconds", client, seconds);
+    ReplyToCommand(client, "[WhaleScramble] Hill neutral. Both timers reset to %d seconds.", seconds);
+    return Plugin_Handled;
 }
 
 static bool IsCurrentKothGamemode()

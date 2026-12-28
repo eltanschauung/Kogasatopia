@@ -1,0 +1,15 @@
+"Games"
+{
+    "tf"
+    {
+        "Signatures"
+        {
+            "CTriggerAreaCapture::ForceOwner"
+            {
+                "library" "server"
+                "linux" "@_ZN19CTriggerAreaCapture10ForceOwnerEi"
+                "linux64" "@_ZN19CTriggerAreaCapture10ForceOwnerEi"
+            }
+        }
+    }
+}
