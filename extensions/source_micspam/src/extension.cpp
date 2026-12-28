@@ -32,8 +32,15 @@ int64_t nowMs() {
     clock_gettime(CLOCK_MONOTONIC,&stamp);
     return int64_t(stamp.tv_sec)*1000+stamp.tv_nsec/1000000;
 }
-int64_t lastInput=0, due=0;
+int64_t lastInput=0;
+// Deadlines in tenths of a 44.1 kHz sample (441 units/ms). Steam decodes
+// 882 samples, but TF2's interpolator queues only 881 per voice message.
+constexpr int unitsPerMs=441;
+int64_t due=0;
+bool compensate=true;
 unsigned frames=0, sent=0, dropped=0;
+unsigned drains=0;
+int64_t drainUntil=0;
 OpusEncoder *encoder;
 constexpr int samples=480, bytes=samples*2;
 // Separate the SSH input queue from the fixed-size encoder input.
@@ -89,6 +96,7 @@ public:
 };
 
 void disconnect() {
+    drainUntil=0;
     if (peer!=-1) close(peer);
     peer=-1; used=0; length=0; silent=true; due=0; missing=quietFrames=0; lastPump=0;
 }
@@ -230,13 +238,15 @@ bool playout(int64_t now) {
         used-=skip*bytes;
         memmove(buf,buf+skip*bytes,used);
     }
+    int64_t clock=now*unitsPerMs;
     if(!due) {
         if(used<bytes*preload) return false;
-        due=now;
+        due=clock;
     }
-    if(now<due) return false;
-    if(now-due>80) {lateTicks++;due=now;}
-    due+=20;
+    if(clock<due) return false;
+    // Catch up one frame per tick after brief stalls. Rebase for map loads.
+    if(clock-due>160*unitsPerMs) due=clock;
+    due+=(compensate ? 881 : 882)*10;
     if(used<bytes) {
         underruns++;
         if(++missing>3) {
@@ -248,10 +258,35 @@ bool playout(int64_t now) {
         return true;
     }
     missing=0;
+    // An alternating +/-1 LSB frame marks a track boundary. Recognize either
+    // phase, before drift correction interpolates it away. Keep draining PCM
+    // without consuming listener sequence numbers.
+    if(queue[0]==1 || queue[0]==-1) {
+        int i=1;
+        while(i<samples && queue[i]==-queue[i-1]) ++i;
+        if(i==samples) {
+            if(!drainUntil) {
+                ++drains;
+                drainUntil=now+250;
+                silent=true;
+                quietFrames=0;
+            }
+            used-=bytes;
+            memmove(buf,buf+bytes,used);
+            return false;
+        }
+    }
+    if(drainUntil) {
+        if(now<drainUntil) {
+            due=drainUntil*unitsPerMs;
+            return false;
+        }
+        drainUntil=0;
+    }
     // Deadband for normal 20ms batching. Never change speed by more than
     // one sample per frame (~0.21%). Carry partial reads to the next tick.
     int take=samples;
-    if(used<(target-1)*bytes) take--;
+    if(used<(compensate ? target+1 : target-1)*bytes) take--;
     else if(used>(target+2)*bytes) take++;
     if(take==samples) memcpy(pcm,queue,bytes);
     else {
@@ -269,6 +304,7 @@ bool playout(int64_t now) {
 // The game thread stops calling pump during map loads. A successful read
 // after a long pause is evidence of a live publisher, not a timeout.
 bool readInput(int64_t now) {
+    if(lastPump && now-lastPump>80) lateTicks++;
     if(lastPump && now-lastPump>longestPumpGap) longestPumpGap=now-lastPump;
     lastPump=now;
     auto buf=reinterpret_cast<unsigned char*>(queue);
@@ -284,6 +320,7 @@ bool readInput(int64_t now) {
 
 cell_t pump(IPluginContext*,const cell_t *args) {
     length=0;
+    compensate=args[0]<2 || args[2]!=0;
     if(listener<0 || !encoder || !args[1]) return 0;
     int64_t now=nowMs();
     int fd=accept4(listener,nullptr,nullptr,SOCK_NONBLOCK|SOCK_CLOEXEC);
@@ -336,7 +373,8 @@ cell_t stats(IPluginContext*,const cell_t *args) {
     switch(args[1]) {case 0:return peer>=0;case 1:return frames;case 2:return sent;
         case 3:return dropped;case 4:return sendFailed;case 5:return waitingForId;
         case 6:return serverIdentity()!=0;case 7:return underruns;case 8:return rebuffers;
-        case 9:return lateTicks;case 10:return used/48;case 11:return trimmed;default:return 0;}
+        case 9:return lateTicks;case 10:return used/48;case 11:return trimmed;
+        case 18:return drains;default:return 0;}
 }
 cell_t stop(IPluginContext*,const cell_t*) {shutdownBridge();return 0;}
 const sp_nativeinfo_t natives[]={

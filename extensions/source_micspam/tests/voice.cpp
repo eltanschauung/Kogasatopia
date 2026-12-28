@@ -22,22 +22,32 @@ int main(){
   disconnect();
   fprintf(stderr,"PASS map load stall, idle timeout and peer closure\n");
   // 66 Hz game ticks with bursty reads, clock skew and a 100ms SSH stall.
-  for(int skew : {-100,0,100}) {
+  for(bool mode : {false,true}) for(int skew : {-100,0,100}) {
+    compensate=mode;
     disconnect();
     int64_t received=0;
     unsigned before=underruns, drops=dropped;
     int produced=0;
+    int64_t start=0, end=0;
     for(int tick=0;tick<66*300;tick++) {
       int64_t now=1000+tick*1000/66;
+      if(tick>=1200 && tick<1207) continue; // ~120 ms game-thread stall
       int64_t incoming=(now-1000)*(1000000+skew)/20000000;
       if(tick>=660 && tick<666) incoming=received;
       int n=(incoming-received)*bytes;
       CHECK(used+n<=int(sizeof(queue)));
       memset(reinterpret_cast<unsigned char*>(queue)+used,0,n);
       used+=n; received=incoming;
-      if(playout(now)) produced++;
+      if(playout(now)) {
+        if(!produced++) start=now;
+        end=now;
+      }
     }
     CHECK(underruns==before && dropped==drops && produced>=14990);
+    double deficit=end-start-(produced-1)*881.0/44.1;
+    fprintf(stderr,"compensation=%d skew=%d deficit=%.2fms reserve=%dms\n",mode,skew,deficit,used/48);
+    CHECK(mode ? fabs(deficit)<16 : deficit>320 && deficit<360);
+    CHECK(used>=bytes*3 && used<=bytes*8);
   }
   disconnect();
   used=bytes*preload;
@@ -50,7 +60,32 @@ int main(){
   used=bytes*preload;
   CHECK(playout(1200));
   disconnect();
-  fprintf(stderr,"PASS 15 min pacing, drift, transport stalls and restart\n");
+  fprintf(stderr,"PASS 30 min pacing, drift, transport stalls and restart\n");
+  // Vary alignment between a desktop track marker and server PCM reads.
+  for(int shift : {0,1,237,479}) {
+    disconnect();
+    unsigned prior=drains;
+    int64_t last=0,gap=0;
+    for(int tick=0;tick<120;tick++) {
+      int64_t now=1000+tick*15;
+      if(tick%4!=3) {
+        int first=(tick-tick/4)*samples;
+        for(int i=0;i<samples;i++) {
+          int pos=first+i-25*samples-shift;
+          queue[used/2+i]=pos<0 ? 1000 : pos<13*samples ? (pos%2 ? -1 : 1) : 2000;
+        }
+        used+=bytes;
+      }
+      if(playout(now) && encode(id)) {
+        if(last && now-last>gap) gap=now-last;
+        last=now;
+      }
+    }
+    CHECK(drains==prior+1 && gap>=250 && gap<=330 && last>2700);
+    fprintf(stderr,"PASS transition offset=%d gap=%lldms\n",shift,(long long)gap);
+  }
+  disconnect();
+  frames=0;
   length=222; // Valid packet bounds for isolated sequence tests.
   Delivery probe={};
   probe.next=65534;

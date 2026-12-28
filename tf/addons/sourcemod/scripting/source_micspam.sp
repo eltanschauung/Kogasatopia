@@ -115,14 +115,14 @@ public void HistoryWritten(Database db, DBResultSet results, const char[] error,
 public Plugin myinfo = {
     name = "Source Micspam", author = "Kogasatopia",
     description = "Whale Concert music over the actual SourceTV slot",
-    version = "1.9.1", url = ""
+    version = "1.10.0", url = ""
 };
 
 public Extension __ext_source_micspam = {
     name = "Source Micspam", file = "source_micspam.ext", autoload = 1, required = 1
 };
 native bool Mic_Open(int port);
-native bool Mic_Frame(int account);
+native bool Mic_Frame(int account, bool compensate);
 native bool Mic_Send(int source, int receiver);
 native int Mic_Stats(int field, int slot=0, int userid=0);
 native void Mic_Close();
@@ -133,6 +133,7 @@ int until[MAXPLAYERS+1];
 bool ready[MAXPLAYERS+1];
 bool running;
 ConVar publisher;
+ConVar compensate;
 ConVar codec;
 ConVar enabled;
 ConVar voiceEnabled;
@@ -244,6 +245,7 @@ public void OnPluginStart()
     if (port != 27015 && !FindConVar("sv_lan").BoolValue) return;
     publisher = CreateConVar("sm_source_micspam_account", "155268469", "Publisher Steam account number for permissions, track attribution and mute handling");
     enabled = CreateConVar("sm_source_micspam", "1", "Allow music from the private Whale Concert socket");
+    compensate = CreateConVar("sm_source_micspam_compensate", "1", "Compensate for one sample lost per TF2 voice message", 0, true, 0.0, true, 1.0);
     voiceEnabled = FindConVar("sv_voiceenable");
     codec = FindConVar("sv_voicecodec");
     muted = new Cookie("sourcemic_until", "SourceTV music mute expiry (Unix)", CookieAccess_Private);
@@ -413,6 +415,7 @@ public Action Status(int client, int argc)
         }
     }
     if (!client && historyQueue != null) PrintToServer("Song history %s | saved %d | pending %d", historyReady ? "ready" : "waiting", historySaved, historyQueue.Length);
+    if (!client) PrintToServer("Music sample compensation %d | track drains %d", compensate.BoolValue, Mic_Stats(18));
     if (!client) PrintToServer("Track announcements %d | rank cache %s",announcements, RankCacheAvailable() ? "ready" : "unavailable");
     return Plugin_Handled;
 }
@@ -425,7 +428,7 @@ public void OnGameFrame()
 {
     if (!running) return;
     int account = publisher.IntValue;
-    if (account <= 0 || !Mic_Frame(account)) return;
+    if (account <= 0 || !Mic_Frame(account, compensate.BoolValue)) return;
     lastAudience = 0;
     lastTV = 0;
     char name[32];

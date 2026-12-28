@@ -53,3 +53,20 @@ Drops are discarded input frames, rejects are failed server sends, and the
 network estimates are maxima across recent listeners, not measured audio loss.
 Drain totals are lifetime counts for currently sampled listeners. A manual
 refresh logs the transient user ID and connection metrics, not audio.
+
+## Sample pacing and track transitions (extension 1.4, plugin 1.10)
+
+Steam returned 882 samples per 20 ms message at 44.1 kHz in testing. The
+Linux TF2 interpolator queued 881. The default send interval is therefore
+881/44100 s, still limited to one packet per game tick. Set
+`sm_source_micspam_compensate 0` for the original 20 ms pacing. This
+corrects long-term drift, not network loss. Deadlines can catch up after
+short game stalls but rebase after 160 ms of lateness.
+
+Whale Concert inserts 13 PCM frames of alternating +1/-1 samples when
+VLC switches tracks. The bridge consumes these before rate adjustment,
+holds voice packets for at least 250 ms, and restarts the encoder without
+skipping listener sequence numbers. This only drains music; it never
+disconnects SourceTV or restarts recording. Check the cumulative track
+drains with `sm_sourcemic` in the server console. A drain is not an
+acknowledgement that every client reset its mixer.
