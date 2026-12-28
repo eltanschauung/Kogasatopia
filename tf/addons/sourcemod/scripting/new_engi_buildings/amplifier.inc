@@ -2351,19 +2351,16 @@ public Action Timer_RemoveEntity(Handle timer, int ref)
 
 void KillAllSentries()
 {
-    int maxEnts = GetTrackedEntityLimit();
-    char classname[64];
-    for (int ent = MaxClients + 1; ent < maxEnts; ent++)
+    int ent = -1;
+    while ((ent = FindEntityByClassname(ent, BUILDING_SENTRY)) != -1)
     {
-        if (!IsValidEntity(ent))
+        // Amplifiers retain the sentry classname, including while being carried.
+        if (IsAmplifierModel(ent) || (IsTrackedEntityIndex(ent)
+            && BuildingRef[ent] == EntIndexToEntRef(ent)
+            && (AmplifierOn[ent] || AmplifierCarried[ent])))
             continue;
 
-        GetEdictClassname(ent, classname, sizeof(classname));
-        bool isSentry = IsSentryClass(classname);
-        if (isSentry)
-        {
-            AcceptEntityInput(ent, "Kill");
-        }
+        AcceptEntityInput(ent, "Kill");
     }
 }
 
