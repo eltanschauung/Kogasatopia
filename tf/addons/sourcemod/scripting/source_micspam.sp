@@ -115,7 +115,7 @@ public void HistoryWritten(Database db, DBResultSet results, const char[] error,
 public Plugin myinfo = {
     name = "Source Micspam", author = "Kogasatopia",
     description = "Whale Concert music over the actual SourceTV slot",
-    version = "1.9.0", url = ""
+    version = "1.9.1", url = ""
 };
 
 public Extension __ext_source_micspam = {
@@ -257,6 +257,7 @@ public void OnPluginStart()
     if (!Mic_Open(port)) SetFailState("Cannot open private Whale Concert input or SDKTools server");
     RegPluginLibrary("source_micspam");
     running = true;
+    CreateTimer(10.0, AudioHealth, _, TIMER_REPEAT);
     if (port == 27015)
     {
         BuildPath(Path_SM, controlFile, sizeof(controlFile), "data/source_micspam.rtv");
@@ -346,12 +347,48 @@ public Action FixMusic(int client, int argc)
     {
         resumeMusic[client] = now + 1.0;
         fixCount[client]++;
+        LogMessage("Music refresh uid=%d queue_ms=%d failed=%d loss=%.2f%% choke=%.2f%%",
+            GetClientUserId(client), Mic_Stats(10), Mic_Stats(12,client,GetClientUserId(client)),
+            GetClientAvgLoss(client,NetFlow_Outgoing)*100.0, GetClientAvgChoke(client,NetFlow_Outgoing)*100.0);
         if (CanReceiveChat(client))
             CPrintToChat(client, "{axis}[Source Micspam]{default} Refreshing your audio in one second.");
     }
     else if (CanReceiveChat(client))
         CPrintToChat(client, "{axis}[Source Micspam]{default} No recent music to refresh.");
     return Plugin_Handled;
+}
+
+// Once per window, never in the encoder or per-recipient send path.
+public Action AudioHealth(Handle timer)
+{
+    static int previous[10];
+    static bool connected;
+    bool active = Mic_Stats(0) != 0;
+    if (!active && !connected && Mic_Stats(1) == previous[1]) return Plugin_Continue;
+    connected = active;
+    int delta[10];
+    for (int field=1; field<=9; field++)
+    {
+        if (field==6) continue;
+        int value = Mic_Stats(field);
+        delta[field] = value - previous[field];
+        previous[field] = value;
+    }
+    float now = GetEngineTime(), loss, choke;
+    int autoDrains;
+    for (int i=1; i<=MaxClients; i++)
+    {
+        if (!lastDelivered[i] || now-lastDelivered[i]>10.0 || !IsClientInGame(i) || IsFakeClient(i)) continue;
+        float l = GetClientAvgLoss(i,NetFlow_Outgoing);
+        float c = GetClientAvgChoke(i,NetFlow_Outgoing);
+        if (l>loss) loss=l;
+        if (c>choke) choke=c;
+        autoDrains += Mic_Stats(14,i,GetClientUserId(i));
+    }
+    LogMessage("Music health active=%d frames=%d sends=%d drops=%d rejects=%d noid=%d underflows=%d rebuffers=%d late=%d queue_ms=%d peak=%d input_gap_ms=%d pump_gap_ms=%d max_loss=%.2f%% max_choke=%.2f%% listener_drain_total=%d",
+        active,delta[1],delta[2],delta[3],delta[4],delta[5],delta[7],delta[8],delta[9],
+        Mic_Stats(10),Mic_Stats(15),Mic_Stats(16),Mic_Stats(17),loss*100.0,choke*100.0,autoDrains);
+    return Plugin_Continue;
 }
 
 public Action Status(int client, int argc)

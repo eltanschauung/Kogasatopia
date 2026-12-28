@@ -40,6 +40,8 @@ constexpr int samples=480, bytes=samples*2;
 int16_t queue[samples*48], pcm[samples];
 constexpr int preload=6, target=5, maxQueue=18;
 unsigned underruns=0, rebuffers=0, lateTicks=0, trimmed=0;
+unsigned peak=0, longestInputGap=0, longestPumpGap=0;
+int64_t lastPump=0;
 int missing=0;
 int quietFrames=0;
 int used=0;
@@ -88,7 +90,7 @@ public:
 
 void disconnect() {
     if (peer!=-1) close(peer);
-    peer=-1; used=0; length=0; silent=true; due=0; missing=quietFrames=0;
+    peer=-1; used=0; length=0; silent=true; due=0; missing=quietFrames=0; lastPump=0;
 }
 void shutdownBridge() {
     disconnect();
@@ -138,7 +140,11 @@ cell_t openBridge(IPluginContext*,const cell_t *args) {
 
 bool encode(uint64_t id) {
     bool quiet=true;
-    for(int i=0;i<samples;i++) if(pcm[i]>1 || pcm[i]<-1) {quiet=false;break;}
+    for(int i=0;i<samples;i++) {
+        unsigned level=pcm[i]<0 ? -int(pcm[i]) : pcm[i];
+        if(level>peak) peak=level;
+        if(level>1) quiet=false;
+    }
     // Keep the client's playout buffer alive through short silence.
     if(quiet && silent) return false;
     if(quiet) quietFrames++; else quietFrames=0;
@@ -260,6 +266,22 @@ bool playout(int64_t now) {
     return true;
 }
 
+// The game thread stops calling pump during map loads. A successful read
+// after a long pause is evidence of a live publisher, not a timeout.
+bool readInput(int64_t now) {
+    if(lastPump && now-lastPump>longestPumpGap) longestPumpGap=now-lastPump;
+    lastPump=now;
+    auto buf=reinterpret_cast<unsigned char*>(queue);
+    int count=recv(peer,buf+used,sizeof(queue)-used,0);
+    if(count>0) {
+        if(now-lastInput>longestInputGap) longestInputGap=now-lastInput;
+        used+=count;
+        lastInput=now;
+        return true;
+    }
+    return count<0 && (errno==EAGAIN || errno==EINTR) && now-lastInput<30000;
+}
+
 cell_t pump(IPluginContext*,const cell_t *args) {
     length=0;
     if(listener<0 || !encoder || !args[1]) return 0;
@@ -271,12 +293,7 @@ cell_t pump(IPluginContext*,const cell_t *args) {
         else {disconnect();peer=fd;lastInput=now;}
     }
     if(peer<0) return 0;
-    auto buf=reinterpret_cast<unsigned char*>(queue);
-    int count=recv(peer,buf+used,sizeof(queue)-used,0);
-    if(!count || (count<0 && errno!=EAGAIN && errno!=EINTR) || now-lastInput>4000) {
-        disconnect(); return 0;
-    }
-    if(count>0) {used+=count;lastInput=now;}
+    if(!readInput(now)) {disconnect(); return 0;}
     if(!playout(now)) return 0;
     const uint64_t id=serverIdentity();
     if(!id) waitingForId++;
@@ -308,6 +325,13 @@ cell_t stats(IPluginContext*,const cell_t *args) {
             case 14:return s.resets;
             default:return 0;
         }
+    }
+    // Window maxima are consumed only by the telemetry timer.
+    if(args[1]>=15 && args[1]<=17) {
+        unsigned &counter=args[1]==15 ? peak : (args[1]==16 ? longestInputGap : longestPumpGap);
+        unsigned value=counter;
+        counter=0;
+        return value;
     }
     switch(args[1]) {case 0:return peer>=0;case 1:return frames;case 2:return sent;
         case 3:return dropped;case 4:return sendFailed;case 5:return waitingForId;

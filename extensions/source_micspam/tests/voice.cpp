@@ -8,6 +8,19 @@ int main(){
   CHECK(steam.IsValid() && steam.BGameServerAccount() && !steam.BBlankAnonAccount());
   encoder=opus_encoder_create(24000,1,2049,&err);
   CHECK(configureEncoder());
+  int sockets[2];
+  CHECK(!socketpair(AF_UNIX,SOCK_STREAM|SOCK_NONBLOCK,0,sockets));
+  peer=sockets[0];
+  lastInput=1000;
+  CHECK(readInput(1000));
+  CHECK(write(sockets[1],pcm,bytes)==bytes);
+  CHECK(readInput(9000) && used==bytes && lastInput==9000);
+  CHECK(longestPumpGap==8000 && longestInputGap==8000);
+  CHECK(readInput(17000) && !readInput(39000));
+  close(sockets[1]);
+  CHECK(!readInput(39001));
+  disconnect();
+  fprintf(stderr,"PASS map load stall, idle timeout and peer closure\n");
   // 66 Hz game ticks with bursty reads, clock skew and a 100ms SSH stall.
   for(int skew : {-100,0,100}) {
     disconnect();

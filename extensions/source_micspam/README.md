@@ -43,3 +43,13 @@ Run `sm_sourcemic` in the server console during an incident. Compare failed
 sends, signalled gaps, automatic drains and manual requests by user ID.
 Outgoing loss and choke are connection-wide estimates. Successful server
 sends do not establish client receipt or mixer health.
+
+Version 1.3.1 with plugin 1.9.1 allows up to 30 seconds without input
+and accepts fresh data even after the game thread paused during a map load.
+During broadcasts, SourceMod logs "Music health" every ten game seconds.
+Compare the longest successful input interval with the longest pump interval:
+both increase during server stalls. Peak is absolute pre-encode PCM (0–32768).
+Drops are discarded input frames, rejects are failed server sends, and the
+network estimates are maxima across recent listeners, not measured audio loss.
+Drain totals are lifetime counts for currently sampled listeners. A manual
+refresh logs the transient user ID and connection metrics, not audio.
