@@ -30,6 +30,33 @@ int GetBountyListRemainingMinutes(BountyListEntry entry, int now)
     return seconds > 0 ? (seconds + 59) / 60 : 0;
 }
 
+public void Event_BountyRoundActive(Event event, const char[] name, bool dontBroadcast)
+{
+    if (!g_BountyListCacheReady || g_BountyListCache == null)
+        return;
+
+    int now = GetTime();
+    BountyListEntry entry;
+    for (int i = 0; i < g_BountyListCache.Length; i++)
+    {
+        g_BountyListCache.GetArray(i, entry, sizeof(entry));
+        int minutes = GetBountyListRemainingMinutes(entry, now);
+        if (minutes <= 0)
+            continue;
+
+        int client = Kogasa_FindClientBySteamId64(entry.steamId);
+        if (!Client_IsHumanInGame(client))
+            continue;
+
+        int team = GetClientTeam(client);
+        if (team == 2 || team == 3)
+        {
+            CPrintToChat(client, "%s Your bounty: %s%d %s{default}. Time remaining: {gold}%dm{default}.",
+                g_BountyPrefix, g_CurrencyColorTag, entry.amount, g_CurrencyLongLabel, minutes);
+        }
+    }
+}
+
 Menu BuildBountyListMenu()
 {
     Menu menu = new Menu(MenuHandler_BountyList);

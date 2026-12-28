@@ -13,6 +13,7 @@ void Bounties_OnPluginStart()
     RegConsoleCmd("sm_bountyhelp", Command_BountyHelp, "Explain player bounties.");
     HookEvent("player_death", Event_BountyPlayerDeath, EventHookMode_Post);
     HookEvent("teamplay_round_start", Event_BountyRoundStart, EventHookMode_PostNoCopy);
+    HookEvent("teamplay_round_active", Event_BountyRoundActive, EventHookMode_PostNoCopy);
 
     g_ActiveBountyTargets = new StringMap();
     g_BountyKillAssistsOffset = FindSendPropInfo("CTFPlayerResource", "m_iKillAssists");

@@ -52,7 +52,14 @@ void AttemptLotteryTicketPurchase(int client, int amount)
 
     if (g_CurrentLotteryEqual)
     {
-        amount = GetLotteryEqualTicketValue();
+        int requiredValue = GetLotteryEqualTicketValue();
+        if (amount < requiredValue)
+        {
+            CPrintToChat(client, "%s[Lottery]{default} Bet rejected. This equal-value lottery requires %s%d %s{default} per ticket.",
+                colorTag, colorTag, requiredValue, currencyLong);
+            return;
+        }
+        amount = requiredValue;
     }
 
     if (amount <= 0)
