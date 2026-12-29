@@ -87,6 +87,20 @@ public Action OnTakeDamage(int client, int &attacker, int &inflictor, float &dam
 	return result;
 }
 
+static bool SentryInFrontHalf(int client, int sentry)
+{
+	float angles[3], position[3], origin[3];
+	GetClientEyeAngles(client, angles);
+	GetClientAbsOrigin(client, position);
+	GetEntPropVector(sentry, Prop_Send, "m_vecOrigin", origin);
+
+	// Project onto horizontal view direction; tolerate rounding at exactly 90 degrees.
+	float yaw = DegToRad(angles[1]);
+	float projection = (origin[0] - position[0]) * Cosine(yaw)
+		+ (origin[1] - position[1]) * Sine(yaw);
+	return projection >= -0.001;
+}
+
 Action WeaponsProfiled_OnTakeDamage(int client, int &attacker, int &inflictor, float &damage, int &damagetype, int &weapon, float damagePosition[3], int damagecustom)
 {
 	if (!WeaponsGameplay_IsEnabled()
@@ -110,7 +124,7 @@ Action WeaponsProfiled_OnTakeDamage(int client, int &attacker, int &inflictor, f
 	{
 		char classname[32];
 		GetEntityClassname(inflictor, classname, sizeof(classname));
-		if (StrEqual(classname, "obj_sentrygun"))
+		if (StrEqual(classname, "obj_sentrygun") && SentryInFrontHalf(client, inflictor))
 		{
 			damagetype |= DMG_PREVENT_PHYSICS_FORCE;
 			damageChanged = true;
