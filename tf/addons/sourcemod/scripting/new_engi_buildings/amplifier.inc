@@ -1310,7 +1310,7 @@ bool TryApplyAmplifierToClient(int client, int amp)
 	TFTeam clientTeam = view_as<TFTeam>(GetClientTeam(client));
 	TFTeam team = view_as<TFTeam>(GetEntProp(amp, Prop_Send, "m_iTeamNum"));
 
-	if (TF2_GetPlayerClass(client) == TFClass_Spy && TF2_IsPlayerInCondition(client, TFCond_Disguised) && !TF2_IsPlayerInCondition(client, TFCond_Cloaked))
+	if (TF2_GetPlayerClass(client) == TFClass_Spy && TF2_IsPlayerInCondition(client, TFCond_Disguised))
 		team = clientTeam;
 
 	TFCond Condition = DefaultCondition;
@@ -1345,6 +1345,29 @@ bool TryApplyAmplifierToClient(int client, int amp)
     return true;
 }
 
+static bool IsInvisibleAmplifierSpy(int client)
+{
+	return TF2_GetPlayerClass(client) == TFClass_Spy
+		&& (TF2_IsPlayerInCondition(client, TFCond_Cloaked)
+			|| TF2_IsPlayerInCondition(client, TFCond_Stealthed)
+			|| TF2_IsPlayerInCondition(client, TFCond_StealthedUserBuffFade));
+}
+
+public void TF2_OnConditionAdded(int client, TFCond condition)
+{
+	if (condition != TFCond_Cloaked && condition != TFCond_Stealthed
+		&& condition != TFCond_StealthedUserBuffFade)
+		return;
+
+	if (!Client_IsInGame(client) || TF2_GetPlayerClass(client) != TFClass_Spy)
+		return;
+
+	// The timed buff can outlast the Spy's last contact with an amplifier.
+	g_PlayerState[client].nearAmplifier = false;
+	ClearAmplifierConditionForClient(client);
+	StopAmplifierEffect(client);
+}
+
 void ApplyAmplifierEffectsToPlayers(int activeAmps[ME], int activeCount)
 {
 	for (int client = 1; client <= MaxClients; client++)
@@ -1356,7 +1379,7 @@ void ApplyAmplifierEffectsToPlayers(int activeAmps[ME], int activeCount)
 		if (activeCount == 0 && g_AppliedWordCount[client] == 0)
 			continue;
 
-		if (!IsPlayerAlive(client) || !IsValidEdict(client))
+		if (!IsPlayerAlive(client) || !IsValidEdict(client) || IsInvisibleAmplifierSpy(client))
 			continue;
 
 		for (int slot = 0; slot < activeCount; slot++)
@@ -1394,9 +1417,8 @@ void DamageEnemiesFromAmplifierPulse(int amp, float amplifierPos[3])
         TFTeam clientTeam = view_as<TFTeam>(GetClientTeam(client));
         if (clientTeam == amplifierTeam)
             continue;
-        if (TF2_GetPlayerClass(client) == TFClass_Spy
-            && TF2_IsPlayerInCondition(client, TFCond_Disguised)
-            && !TF2_IsPlayerInCondition(client, TFCond_Cloaked))
+        if (IsInvisibleAmplifierSpy(client)
+            || (TF2_GetPlayerClass(client) == TFClass_Spy && TF2_IsPlayerInCondition(client, TFCond_Disguised)))
         {
             continue;
         }
