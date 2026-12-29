@@ -8,7 +8,7 @@ static bool Escampette_IsEquipped(int client)
 		return false;
 	}
 
-	int watch = GetPlayerWeaponSlot(client, ESCAMPETTE_WATCH_SLOT);
+	int watch = GetPlayerWeaponSlot(client, SPY_WATCH_SLOT);
 	return watch > MaxClients
 		&& IsValidEntity(watch)
 		&& TF2CustAttr_GetInt(watch, ATTR_ESCAMPETTE, 0) != 0;

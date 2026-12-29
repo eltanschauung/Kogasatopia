@@ -68,7 +68,8 @@
 #define ATTR_HEADSHOTS_ENABLED_WHILE_ZOOMED "headshots enabled while zoomed"
 #define ATTR_HUNTING_REVOLVER "hunting revolver attributes"
 #define ATTR_ESCAMPETTE "escampette attributes"
-#define ESCAMPETTE_WATCH_SLOT 4
+#define ATTR_DEAD_RINGER_NO_SPEED "dead ringer no speed"
+#define SPY_WATCH_SLOT 4
 #define HUNTING_REVOLVER_FOV 48
 #define HUNTING_REVOLVER_ZOOM_TIME 0.20
 #define HUNTING_REVOLVER_MAX_ZOOM_SPEED 120.0

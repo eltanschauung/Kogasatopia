@@ -227,6 +227,17 @@ public void TF2_OnConditionAdded(int client, TFCond condition)
 		return;
 	}
 
+	// Only strip the boost at feign activation, not later speed buffs during cloak.
+	if (condition == TFCond_DeadRingered && TF2_IsPlayerInCondition(client, TFCond_SpeedBuffAlly))
+	{
+		int watch = GetPlayerWeaponSlot(client, SPY_WATCH_SLOT);
+		if (Weapons_IsValidWeaponEntity(watch)
+			&& TF2CustAttr_GetInt(watch, ATTR_DEAD_RINGER_NO_SPEED, 0) == 1)
+		{
+			TF2_RemoveCondition(client, TFCond_SpeedBuffAlly);
+		}
+	}
+
 	if (condition == TFCond_BlastJumping)
 	{
 		bool withinDeployWindow = g_flBlastJumpJaratePendingUntil[client] > 0.0
